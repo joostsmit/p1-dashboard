@@ -63,8 +63,16 @@ db.execute(
         termijn REAL              -- termijnbedrag per maand
     )"""
 )
-if "bron" not in [r[1] for r in db.execute("PRAGMA table_info(standen)")]:
+if "afronden" not in [r[1] for r in db.execute("PRAGMA table_info(tarieven)")]:
+    # 1 = rekenen met hele kWh/m³ per telwerk, zoals de meeste leveranciers op de factuur
+    db.execute("ALTER TABLE tarieven ADD COLUMN afronden INTEGER DEFAULT 1")
+_kolommen = [r[1] for r in db.execute("PRAGMA table_info(standen)")]
+if "bron" not in _kolommen:
     db.execute("ALTER TABLE standen ADD COLUMN bron TEXT DEFAULT 'meter'")  # meter / handmatig / csv
+if "import_t1" not in _kolommen:
+    # telwerken apart (T1 = dal/laag, T2 = normaal/hoog): nodig om af te ronden zoals de leverancier
+    db.execute("ALTER TABLE standen ADD COLUMN import_t1 REAL")
+    db.execute("ALTER TABLE standen ADD COLUMN import_t2 REAL")
 db.commit()
 
 
@@ -82,23 +90,27 @@ def stand_uit_data(d):
     exp = d.get("total_power_export_kwh")
     if exp is None:
         exp = (d.get("total_power_export_t1_kwh") or 0) + (d.get("total_power_export_t2_kwh") or 0)
-    return imp, exp, d.get("total_gas_m3")
+    return imp, exp, d.get("total_gas_m3"), d.get("total_power_import_t1_kwh"), d.get("total_power_import_t2_kwh")
 
 
-def opslaan(ts, imp, exp, gas, bron="meter"):
-    opslaan_veel([(ts, imp, exp, gas)], bron)
+def opslaan(ts, imp, exp, gas, bron="meter", t1=None, t2=None):
+    opslaan_veel([(ts, imp, exp, gas, t1, t2)], bron)
 
 
 def opslaan_veel(rijen, bron):
-    """Sla standen op in één keer. Bestaat een tijdstip al, dan worden alleen lege velden aangevuld."""
+    """Sla standen op in één keer: rijen = (ts, import, export, gas[, t1, t2]).
+    Bestaat een tijdstip al, dan overschrijven nieuwe waarden de oude; lege velden laten de oude staan."""
+    rijen = [tuple(r) + (None,) * (6 - len(r)) for r in rijen]
     with db_lock:
         db.executemany(
-            """INSERT INTO standen (ts, import_kwh, export_kwh, gas_m3, bron) VALUES (?,?,?,?,?)
+            """INSERT INTO standen (ts, import_kwh, export_kwh, gas_m3, bron, import_t1, import_t2) VALUES (?,?,?,?,?,?,?)
                ON CONFLICT(ts) DO UPDATE SET
                  import_kwh = COALESCE(excluded.import_kwh, import_kwh),
                  export_kwh = COALESCE(excluded.export_kwh, export_kwh),
-                 gas_m3     = COALESCE(excluded.gas_m3, gas_m3)""",
-            [(int(t), i, e, g, bron) for t, i, e, g in rijen],
+                 gas_m3     = COALESCE(excluded.gas_m3, gas_m3),
+                 import_t1  = COALESCE(excluded.import_t1, import_t1),
+                 import_t2  = COALESCE(excluded.import_t2, import_t2)""",
+            [(int(t), i, e, g, bron, t1, t2) for t, i, e, g, t1, t2 in rijen],
         )
         db.commit()
 
@@ -106,8 +118,8 @@ def opslaan_veel(rijen, bron):
 def verzamel_lus():
     while True:
         try:
-            imp, exp, gas = stand_uit_data(lees_meter())
-            opslaan(time.time(), imp, exp, gas)
+            imp, exp, gas, t1, t2 = stand_uit_data(lees_meter())
+            opslaan(time.time(), imp, exp, gas, t1=t1, t2=t2)
             print(f"{datetime.now():%H:%M} opgeslagen: {imp:.3f} kWh, gas {gas}")
         except Exception as e:
             print(f"{datetime.now():%H:%M} meter niet bereikbaar: {e}")
@@ -169,6 +181,8 @@ def importeer_csv(tekst):
         "export": [i for i, k in enumerate(kop) if "export" in k or "terug" in k],
         "gas": [i for i, k in enumerate(kop) if "gas" in k],
     }
+    imp_t1 = next((i for i in kolommen["import"] if "t1" in kop[i]), None)
+    imp_t2 = next((i for i in kolommen["import"] if "t2" in kop[i]), None)
     if not any(kolommen.values()):
         raise ValueError("geen kolommen met import, export of gas gevonden. Kolommen: " + ", ".join(rijen[0]))
     komma = scheiding == ";" and any("," in c for r in data[:20] for i, c in enumerate(r) if i != tijd_kol)
@@ -186,6 +200,8 @@ def importeer_csv(tekst):
                 getallen = [lees_getal(r[i], komma) for i in idx if i < len(r)]
                 getallen = [g for g in getallen if g is not None]
                 waarden[soort] = sum(getallen) if getallen else None
+            if imp_t1 is not None and imp_t2 is not None:
+                waarden["t1"], waarden["t2"] = lees_getal(r[imp_t1], komma), lees_getal(r[imp_t2], komma)
         except (ValueError, IndexError) as e:
             overgeslagen += 1
             eerste_fout = eerste_fout or f"{e} (regel: {scheiding.join(r)[:80]})"
@@ -248,7 +264,12 @@ def importeer_csv(tekst):
         for t, v in punten:
             if t < grens:
                 per_ts.setdefault(int(t), {})[soort] = v
-    opslaan_veel([(t, w.get("import"), w.get("export"), w.get("gas")) for t, w in per_ts.items()], bron="csv")
+    if soort_info.get("import") == "meterstanden" and imp_t1 is not None and imp_t2 is not None:
+        for t, w in reeks:
+            if int(t) in per_ts and w.get("t1") is not None and w.get("t2") is not None:
+                per_ts[int(t)]["t1"], per_ts[int(t)]["t2"] = w["t1"], w["t2"]
+    opslaan_veel([(t, w.get("import"), w.get("export"), w.get("gas"), w.get("t1"), w.get("t2"))
+                  for t, w in per_ts.items()], bron="csv")
     if not per_ts:
         raise ValueError("geen nieuwe gegevens: alles in dit bestand valt na de start van de P1 metingen")
     van, tot = min(per_ts), max(per_ts)
@@ -262,25 +283,33 @@ def importeer_csv(tekst):
     }
 
 
-def tarief_opslaan(vanaf, stroom, gas, vast, termijn):
+def ja(v):
+    return str(v).strip().lower() not in ("0", "nee", "no", "false", "n", "")
+
+
+def tarief_opslaan(vanaf, stroom, gas, vast, termijn, afronden=True):
     with db_lock:
-        db.execute("INSERT OR REPLACE INTO tarieven VALUES (?,?,?,?,?)",
-                   (date.fromisoformat(vanaf).isoformat(), float(stroom), float(gas), float(vast), float(termijn)))
+        db.execute("INSERT OR REPLACE INTO tarieven (vanaf, stroom, gas, vast, termijn, afronden) VALUES (?,?,?,?,?,?)",
+                   (date.fromisoformat(vanaf).isoformat(), float(stroom), float(gas), float(vast), float(termijn),
+                    1 if ja(afronden) else 0))
         db.commit()
 
 
 def importeer_tarieven(rijen, kop, komma):
-    """CSV met kolommen: vanaf, stroom, gas, vast, termijn (kolomnamen mogen langer zijn, bijv. stroom_prijs_per_kwh)."""
+    """CSV met kolommen: vanaf, stroom, gas, vast, termijn en eventueel afronden (ja/nee).
+    Kolomnamen mogen langer zijn, bijv. stroom_prijs_per_kwh."""
     def kol(woord):
         for i, k in enumerate(kop):
             if woord in k:
                 return i
         raise ValueError(f"kolom '{woord}' ontbreekt in het tarievenbestand")
     i_vanaf, i_s, i_g, i_v, i_t = kol("vanaf"), kol("stroom"), kol("gas"), kol("vast"), kol("termijn")
+    i_a = next((i for i, k in enumerate(kop) if "afrond" in k), None)
     n = 0
     for r in rijen:
         vanaf = date.fromtimestamp(lees_tijd(r[i_vanaf])).isoformat()
-        tarief_opslaan(vanaf, *(lees_getal(r[i], komma) for i in (i_s, i_g, i_v, i_t)))
+        tarief_opslaan(vanaf, *(lees_getal(r[i], komma) for i in (i_s, i_g, i_v, i_t)),
+                       afronden=r[i_a] if i_a is not None else True)
         n += 1
     return {"aantal": n, "van": rijen[0][i_vanaf], "tot": rijen[-1][i_vanaf], "soort": {"tarieven": "tariefperiodes"},
             "overgeslagen": 0, "eerste_fout": None, "tarieven": True}
@@ -320,16 +349,16 @@ def maak_demo_data():
                       round(b_imp - dagen * random.uniform(9, 11), 3), 0.0,
                       round(b_gas - dagen * random.uniform(1.6, 2.6), 3), "handmatig"))
     with db_lock:
-        db.executemany("INSERT OR REPLACE INTO standen VALUES (?,?,?,?,?)", rijen)
+        db.executemany("INSERT OR REPLACE INTO standen (ts, import_kwh, export_kwh, gas_m3, bron) VALUES (?,?,?,?,?)", rijen)
         db.commit()
 
 
 # ---------------------------------------------------------------- berekeningen
 def laad_standen():
     with db_lock:
-        rijen = db.execute("SELECT ts, import_kwh, export_kwh, gas_m3 FROM standen ORDER BY ts").fetchall()
-    # per kolom een lijst met (tijd, stand), zonder lege waarden
-    return {k: ([r[0] for r in rijen if r[k] is not None], [r[k] for r in rijen if r[k] is not None]) for k in (1, 2, 3)}
+        rijen = db.execute("SELECT ts, import_kwh, export_kwh, gas_m3, import_t1, import_t2 FROM standen ORDER BY ts").fetchall()
+    # per kolom een lijst met (tijd, stand), zonder lege waarden. 1=stroom 2=terug 3=gas 4=T1 5=T2
+    return {k: ([r[0] for r in rijen if r[k] is not None], [r[k] for r in rijen if r[k] is not None]) for k in (1, 2, 3, 4, 5)}
 
 
 def stand_op(data, tijd, kolom):
@@ -366,14 +395,16 @@ PERIODEN = []  # [(vanaf, tarief)], oplopend; wordt bij elke samenvatting vernie
 def laad_perioden():
     global PERIODEN
     with db_lock:
-        rijen = db.execute("SELECT vanaf, stroom, gas, vast, termijn FROM tarieven ORDER BY vanaf").fetchall()
-    PERIODEN = [(date.fromisoformat(r[0]), {"stroom": r[1], "gas": r[2], "vast": r[3], "termijn": r[4]}) for r in rijen]
+        rijen = db.execute("SELECT vanaf, stroom, gas, vast, termijn, afronden FROM tarieven ORDER BY vanaf").fetchall()
+    PERIODEN = [(date.fromisoformat(r[0]), {"stroom": r[1], "gas": r[2], "vast": r[3], "termijn": r[4], "afronden": bool(r[5])})
+                for r in rijen]
 
 
 def tarief(d):
     """Tarieven die gelden op dag d: de laatste periode die op of voor d begint, anders config.json."""
     t = {"stroom": CFG["stroom_prijs_per_kwh"], "gas": CFG["gas_prijs_per_m3"],
-         "vast": CFG["vaste_kosten_per_maand"], "termijn": CFG["termijnbedrag_per_maand"]}
+         "vast": CFG["vaste_kosten_per_maand"], "termijn": CFG["termijnbedrag_per_maand"],
+         "afronden": CFG.get("afronden_zoals_leverancier", True)}
     for vanaf, p in PERIODEN:
         if vanaf <= d:
             t = p
@@ -422,7 +453,7 @@ def maand_data(data, jaar, maand):
         rij = {"dag": n, "stroom": None, "terug": None, "gas": None, "kosten": None, "cumulatief": None, "geschat": False}
         if d <= vandaag:
             t0 = ts(d)
-            rij.update(periode(data, t0, min(t0 + 86400, nu)))
+            rij.update(periode(data, t0, min(ts(d + timedelta(days=1)), nu)))
             vd = vast_per_dag(d)
             k_vast += vd
             if rij["stroom"] is not None or rij["gas"] is not None:
@@ -441,6 +472,39 @@ def maand_data(data, jaar, maand):
 
     gem_var = var_totaal / dagen_met_data if dagen_met_data else 0
     compleet = dagen_met_data == dagen_in_maand
+
+    # Leveranciers rekenen met hele kWh en m³ per telwerk (naar beneden afgerond) op de 1e van de maand.
+    # Het verschil met de exacte P1 cijfers boeken we op de laatste dag van de maand.
+    afronding = {"stroom": 0.0, "gas": 0.0}
+    volgende = date(jaar, maand, dagen_in_maand) + timedelta(days=1)
+    if compleet and tarief(date(jaar, maand, 1))["afronden"] and ts(volgende) <= nu:
+        laatste_dag = dagen[-1]
+        d_laatst = date(jaar, maand, dagen_in_maand)
+        a, b = ts(date(jaar, maand, 1)), ts(volgende)
+        hele = lambda kol: [stand_op(data, t, kol)[0] for t in (a, b)]
+        t1, t2 = hele(4), hele(5)
+        if None not in t1 + t2:
+            stroom_factuur = (math.floor(t1[1]) - math.floor(t1[0])) + (math.floor(t2[1]) - math.floor(t2[0]))
+        else:
+            st = hele(1)
+            stroom_factuur = math.floor(st[1]) - math.floor(st[0]) if None not in st else None
+        gs = hele(3)
+        gas_factuur = math.floor(gs[1]) - math.floor(gs[0]) if None not in gs else None
+        som_stroom = sum(r["stroom"] or 0 for r in dagen)
+        som_gas = sum(r["gas"] or 0 for r in dagen)
+        if stroom_factuur is not None:
+            afronding["stroom"] = stroom_factuur - som_stroom
+        if gas_factuur is not None and som_gas:
+            afronding["gas"] = gas_factuur - som_gas
+        extra_s = afronding["stroom"] * tarief(d_laatst)["stroom"]
+        extra_g = afronding["gas"] * tarief(d_laatst)["gas"]
+        k_stroom += extra_s
+        k_gas += extra_g
+        opgeteld += extra_s + extra_g
+        laatste_dag["afronding_stroom"] = round(afronding["stroom"], 3)
+        laatste_dag["afronding_gas"] = round(afronding["gas"], 3)
+        laatste_dag["kosten"] = round((laatste_dag["kosten"] or 0) + extra_s + extra_g, 2)
+        laatste_dag["cumulatief"] = round(opgeteld, 2)
     verwachting = opgeteld if compleet else gem_var * dagen_in_maand + vast_maand
     som = lambda k: round(sum(r[k] or 0 for r in dagen), 2)
     return {
@@ -450,9 +514,11 @@ def maand_data(data, jaar, maand):
         "compleet": compleet,
         "dagen_in_maand": dagen_in_maand,
         "vandaag": vandaag.day if lopend else dagen_in_maand,
-        "stroom": som("stroom"),
+        "stroom": round(som("stroom") + afronding["stroom"], 2),
         "terug": som("terug"),
-        "gas": som("gas"),
+        "gas": round(som("gas") + afronding["gas"], 2),
+        "afronding_stroom": round(afronding["stroom"], 3),
+        "afronding_gas": round(afronding["gas"], 3),
         "kosten_stroom": round(k_stroom, 2),
         "kosten_gas": round(k_gas, 2),
         "kosten_vast": round(k_vast, 2),
@@ -512,7 +578,8 @@ def samenvatting(maand_param=None):
         "heeft_gas": bool(data[3][0]),
         "eerste_meting": datetime.fromtimestamp(eerste).isoformat() if eerste else None,
         "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste else None,
-        "tarieven": {k: CFG[k] for k in ("stroom_prijs_per_kwh", "gas_prijs_per_m3", "vaste_kosten_per_maand", "termijnbedrag_per_maand", "salderen")},
+        "tarieven": {**{k: CFG[k] for k in ("stroom_prijs_per_kwh", "gas_prijs_per_m3", "vaste_kosten_per_maand", "termijnbedrag_per_maand", "salderen")},
+                     "afronden": CFG.get("afronden_zoals_leverancier", True)},
         "perioden": [{"vanaf": v.isoformat(), **t} for v, t in PERIODEN],
         "gisteren": gis,
         "uren": uren,
@@ -604,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"ok": True})
             elif url.path == "/api/tarief":
                 d = json.loads(body)
-                tarief_opslaan(d["vanaf"], d["stroom"], d["gas"], d["vast"], d["termijn"])
+                tarief_opslaan(d["vanaf"], d["stroom"], d["gas"], d["vast"], d["termijn"], d.get("afronden", "nee"))
                 self.json({"ok": True})
             elif url.path == "/api/bijwerken":
                 self.json({"ok": True, **bijwerken()})

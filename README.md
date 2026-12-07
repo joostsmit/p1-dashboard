@@ -51,6 +51,7 @@ De P1 meter bewaart zelf geen geschiedenis. Onderaan het dashboard (**Oudere geg
 | `salderen` | `true` = teruglevering wordt van je verbruik afgetrokken |
 | `vaste_kosten_per_maand` | Vastrecht + netbeheer − vermindering energiebelasting (stroom en gas samen); wordt per dag berekend (× 12 / 365) |
 | `termijnbedrag_per_maand` | Je maandelijkse voorschot, ter vergelijking |
+| `afronden_zoals_leverancier` | `true` = afgesloten maanden rekenen met hele kWh per telwerk en hele m³, zoals op de factuur (standaard aan) |
 
 Na aanpassen: `sudo systemctl restart p1-dashboard`
 
@@ -59,7 +60,7 @@ Na aanpassen: `sudo systemctl restart p1-dashboard`
 Andere aanbieder of nieuwe prijzen? Voeg in het dashboard onder **Tarieven** een periode toe met de datum
 vanaf wanneer hij geldt. Oudere maanden worden dan met de tarieven van dat moment berekend.
 Vóór de eerste periode gelden de tarieven uit `config.json`.
-Je kunt periodes ook als CSV inlezen (kolommen: `vanaf,stroom,gas,vast,termijn`).
+Je kunt periodes ook als CSV inlezen (kolommen: `vanaf,stroom,gas,vast,termijn,afronden`).
 
 ## Handige commando's op de Pi
 

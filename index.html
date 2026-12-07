@@ -120,7 +120,8 @@
     <h3>Tariefperiodes</h3>
     <div class="sub">Elke periode geldt vanaf de datum tot de volgende periode. Vóór de eerste periode gelden de tarieven uit config.json.
       Vaste kosten = vastrecht + netbeheer − vermindering energiebelasting, per maand (stroom en gas samen). Ze worden per dag berekend (× 12 / 365).
-      Je kunt ook een CSV met periodes inlezen (kolommen: vanaf, stroom, gas, vast, termijn).</div>
+      "Afronden": afgesloten maanden rekenen met hele kWh per telwerk (normaal en dal) en hele m³, zoals de meeste leveranciers op de factuur doen.
+      Je kunt ook een CSV met periodes inlezen (kolommen: vanaf, stroom, gas, vast, termijn, afronden).</div>
     <div id="lijst-tarieven"></div>
     <form id="form-tarief">
       <label class="veld">Vanaf<input type="date" name="vanaf" required></label>
@@ -128,6 +129,8 @@
       <label class="veld">Gas (€/m³)<input type="number" step="0.00001" name="gas" required style="width:120px"></label>
       <label class="veld">Vaste kosten (€/maand)<input type="number" step="0.0001" name="vast" required style="width:120px"></label>
       <label class="veld">Termijn (€/maand)<input type="number" step="0.01" name="termijn" required style="width:120px"></label>
+      <label class="veld" title="Rekenen met hele kWh per telwerk en hele m³, zoals de meeste leveranciers">Afronden zoals leverancier
+        <span style="height:32px;display:flex;align-items:center"><input type="checkbox" name="afronden" value="ja" checked style="width:auto"></span></label>
       <button class="primair" type="submit">Toevoegen</button>
     </form>
     <div class="melding" id="melding-tarief"></div>
@@ -308,6 +311,7 @@ function opbouw(container, m) {
       toonTip(ev, d.cumulatief == null ? `${d.dag} ${mn}<br>nog niet bekend`
         : `${d.dag} ${mn}${m.lopend && d.dag === m.vandaag ? " (tot nu)" : ""}${d.geschat ? " · geschat" : ""}<br>`
           + (d.kosten == null ? "geen gegevens (alleen vaste kosten)" : `Deze dag: <b>${eur(d.kosten)}</b>`)
+          + (d.afronding_stroom || d.afronding_gas ? `<br>incl. afronding leverancier: ${num(d.afronding_stroom || 0, 2)} kWh, ${num(d.afronding_gas || 0, 2)} m³` : "")
           + `<br>Opgeteld: <b>${eur(d.cumulatief)}</b>`);
     });
     hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
@@ -373,8 +377,9 @@ async function laad() {
   if (!m.compleet) tm += tile("Verwachting hele maand", eur(m.verwachting), m.dagen_met_data ? `op basis van ${m.dagen_met_data} ${m.dagen_met_data === 1 ? "dag" : "dagen"}` : "nog te weinig gegevens");
   tm += tile("Termijnbedrag", eur(m.termijnbedrag),
     m.dagen_met_data ? `<span class="${verschil > 0 ? "bad" : "good"}">${verschil > 0 ? "▲ " + eur(verschil) + " te weinig" : "▼ " + eur(-verschil) + " over"}</span>` : "");
-  tm += tile("Stroom", num(m.stroom, 0) + " kWh", eur(m.kosten_stroom), "var(--stroom)");
-  if (s.heeft_gas) tm += tile("Gas", num(m.gas, 0) + " m³", eur(m.kosten_gas), "var(--gas)");
+  const afr = (v, e) => v ? ` · incl. afronding ${v > 0 ? "+" : "−"}${num(Math.abs(v), 2)} ${e}` : "";
+  tm += tile("Stroom", num(m.stroom, m.afronding_stroom ? 0 : 1) + " kWh", eur(m.kosten_stroom) + afr(m.afronding_stroom, "kWh"), "var(--stroom)");
+  if (s.heeft_gas) tm += tile("Gas", num(m.gas, m.afronding_gas ? 0 : 1) + " m³", eur(m.kosten_gas) + afr(m.afronding_gas, "m³"), "var(--gas)");
   $("tiles-maand").innerHTML = tm;
 
   $("legend-opbouw").innerHTML = `<span><i class="dot" style="background:var(--stroom)"></i>Kosten ${m.lopend ? "tot nu" : ""}</span>`
@@ -406,9 +411,9 @@ async function laad() {
 
   // --- tarieven
   const nl = v => new Date(v).toLocaleDateString("nl-NL", {day: "numeric", month: "long", year: "numeric"});
-  $("lijst-tarieven").innerHTML = `<table><tr><th>Vanaf</th><th>Stroom €/kWh</th><th>Gas €/m³</th><th>Vaste kosten €/mnd</th><th>Termijn €/mnd</th><th></th></tr>`
-    + s.perioden.map(p => `<tr><td>${nl(p.vanaf)}</td><td>${num(p.stroom, 5)}</td><td>${num(p.gas, 5)}</td><td>${num(p.vast, 2)}</td><td>${num(p.termijn, 2)}</td><td><button data-vanaf="${p.vanaf}" class="weg-tarief">Verwijder</button></td></tr>`).join("")
-    + `<tr class="sub"><td>${s.perioden.length ? "geen periode" : "altijd"} (config.json)</td><td>${num(t.stroom_prijs_per_kwh, 5)}</td><td>${num(t.gas_prijs_per_m3, 5)}</td><td>${num(t.vaste_kosten_per_maand, 2)}</td><td>${num(t.termijnbedrag_per_maand, 2)}</td><td></td></tr></table>`;
+  $("lijst-tarieven").innerHTML = `<table><tr><th>Vanaf</th><th>Stroom €/kWh</th><th>Gas €/m³</th><th>Vaste kosten €/mnd</th><th>Termijn €/mnd</th><th>Afronden</th><th></th></tr>`
+    + s.perioden.map(p => `<tr><td>${nl(p.vanaf)}</td><td>${num(p.stroom, 5)}</td><td>${num(p.gas, 5)}</td><td>${num(p.vast, 2)}</td><td>${num(p.termijn, 2)}</td><td>${p.afronden ? "ja" : "nee"}</td><td><button data-vanaf="${p.vanaf}" class="weg-tarief">Verwijder</button></td></tr>`).join("")
+    + `<tr class="sub"><td>${s.perioden.length ? "geen periode" : "altijd"} (config.json)</td><td>${num(t.stroom_prijs_per_kwh, 5)}</td><td>${num(t.gas_prijs_per_m3, 5)}</td><td>${num(t.vaste_kosten_per_maand, 2)}</td><td>${num(t.termijnbedrag_per_maand, 2)}</td><td>${t.afronden ? "ja" : "nee"}</td><td></td></tr></table>`;
   document.querySelectorAll("button.weg-tarief").forEach(b => b.onclick = async () => {
     await fetch("/api/tarief?vanaf=" + b.dataset.vanaf, {method: "DELETE"}); laad();
   });
@@ -427,9 +432,10 @@ async function laad() {
 
   // --- dagtabel
   const rijen = m.dagen.filter(d => d.cumulatief != null).map(d =>
-    `<tr><td>${d.dag} ${mn}${d.geschat ? " (geschat)" : ""}</td><td>${num(d.stroom, 2)}</td>${s.heeft_gas ? `<td>${num(d.gas, 2)}</td>` : ""}<td>${eur(d.kosten)}</td><td>${eur(d.cumulatief)}</td></tr>`).join("");
+    `<tr><td>${d.dag} ${mn}${d.geschat ? " (geschat)" : ""}${d.afronding_stroom || d.afronding_gas ? " (incl. afronding)" : ""}</td><td>${num(d.stroom, 2)}</td>${s.heeft_gas ? `<td>${num(d.gas, 2)}</td>` : ""}<td>${eur(d.kosten)}</td><td>${eur(d.cumulatief)}</td></tr>`).join("");
   $("tabel").innerHTML =
-    `<p>Tarieven op 1 ${mn}: stroom € ${num(m.tarief.stroom, 5)}/kWh${s.heeft_gas ? `, gas € ${num(m.tarief.gas, 5)}/m³` : ""}, vaste kosten ${eur(m.tarief.vast)}/maand, termijn ${eur(m.tarief.termijn)}.</p>
+    `<p>Tarieven op 1 ${mn}: stroom € ${num(m.tarief.stroom, 5)}/kWh${s.heeft_gas ? `, gas € ${num(m.tarief.gas, 5)}/m³` : ""}, vaste kosten ${eur(m.tarief.vast)}/maand, termijn ${eur(m.tarief.termijn)}.
+     ${m.tarief.afronden ? "Afgesloten maanden worden afgerond zoals leveranciers doen: hele kWh per telwerk (normaal en dal) en hele m³, gemeten op de 1e van de maand." : "Deze periode wordt niet afgerond."}</p>
      <table><tr><th>Dag</th><th>Stroom kWh</th>${s.heeft_gas ? "<th>Gas m³</th>" : ""}<th>Kosten</th><th>Opgeteld</th></tr>${rijen}</table>`;
 }
 

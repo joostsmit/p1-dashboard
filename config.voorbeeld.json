@@ -9,5 +9,6 @@
   "salderen": true,
 
   "vaste_kosten_per_maand": 30.00,
-  "termijnbedrag_per_maand": 150.00
+  "termijnbedrag_per_maand": 150.00,
+  "afronden_zoals_leverancier": true
 }
