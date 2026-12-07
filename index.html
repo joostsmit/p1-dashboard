@@ -136,6 +136,20 @@
     <div class="melding" id="melding-tarief"></div>
   </div>
 
+  <div class="card">
+    <h3>Verbruik volgens je facturen</h3>
+    <div class="sub">Vul per maand de kWh en m³ in die op je factuur staan. Die maand rekent het dashboard dan precies zoals de factuur;
+      het verschil met de P1-meting wordt op de laatste dag van de maand geboekt. Zonder factuur gebruikt het dashboard de P1-meting (met afronding als die aan staat).</div>
+    <div id="lijst-facturen"></div>
+    <form id="form-factuur">
+      <label class="veld">Maand<input type="month" name="maand" required></label>
+      <label class="veld">Stroom (kWh)<input type="number" step="0.001" name="stroom" style="width:120px"></label>
+      <label class="veld">Gas (m³)<input type="number" step="0.001" name="gas" style="width:120px"></label>
+      <button class="primair" type="submit">Opslaan</button>
+    </form>
+    <div class="melding" id="melding-factuur"></div>
+  </div>
+
   <h2>Oudere gegevens toevoegen</h2>
   <div class="grid2">
     <div class="card">
@@ -311,7 +325,7 @@ function opbouw(container, m) {
       toonTip(ev, d.cumulatief == null ? `${d.dag} ${mn}<br>nog niet bekend`
         : `${d.dag} ${mn}${m.lopend && d.dag === m.vandaag ? " (tot nu)" : ""}${d.geschat ? " · geschat" : ""}<br>`
           + (d.kosten == null ? "geen gegevens (alleen vaste kosten)" : `Deze dag: <b>${eur(d.kosten)}</b>`)
-          + (d.afronding_stroom || d.afronding_gas ? `<br>incl. afronding leverancier: ${num(d.afronding_stroom || 0, 2)} kWh, ${num(d.afronding_gas || 0, 2)} m³` : "")
+          + (d.afronding_stroom || d.afronding_gas ? `<br>incl. ${d.correctie === "factuur" ? "correctie volgens factuur" : "afronding leverancier"}: ${num(d.afronding_stroom || 0, 2)} kWh, ${num(d.afronding_gas || 0, 2)} m³` : "")
           + `<br>Opgeteld: <b>${eur(d.cumulatief)}</b>`);
     });
     hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
@@ -377,7 +391,8 @@ async function laad() {
   if (!m.compleet) tm += tile("Verwachting hele maand", eur(m.verwachting), m.dagen_met_data ? `op basis van ${m.dagen_met_data} ${m.dagen_met_data === 1 ? "dag" : "dagen"}` : "nog te weinig gegevens");
   tm += tile("Termijnbedrag", eur(m.termijnbedrag),
     m.dagen_met_data ? `<span class="${verschil > 0 ? "bad" : "good"}">${verschil > 0 ? "▲ " + eur(verschil) + " te weinig" : "▼ " + eur(-verschil) + " over"}</span>` : "");
-  const afr = (v, e) => v ? ` · incl. afronding ${v > 0 ? "+" : "−"}${num(Math.abs(v), 2)} ${e}` : "";
+  const corrNaam = m.correctie === "factuur" ? "correctie factuur" : "afronding";
+  const afr = (v, e) => v ? ` · incl. ${corrNaam} ${v > 0 ? "+" : "−"}${num(Math.abs(v), 2)} ${e}` : (m.correctie === "factuur" ? " · volgens factuur" : "");
   tm += tile("Stroom", num(m.stroom, m.afronding_stroom ? 0 : 1) + " kWh", eur(m.kosten_stroom) + afr(m.afronding_stroom, "kWh"), "var(--stroom)");
   if (s.heeft_gas) tm += tile("Gas", num(m.gas, m.afronding_gas ? 0 : 1) + " m³", eur(m.kosten_gas) + afr(m.afronding_gas, "m³"), "var(--gas)");
   $("tiles-maand").innerHTML = tm;
@@ -418,6 +433,16 @@ async function laad() {
     await fetch("/api/tarief?vanaf=" + b.dataset.vanaf, {method: "DELETE"}); laad();
   });
 
+  // --- facturen
+  $("lijst-facturen").innerHTML = s.facturen.length
+    ? `<table><tr><th>Maand</th><th>Stroom kWh</th><th>Gas m³</th><th></th></tr>` + s.facturen.map(f => {
+        const [j, mm] = f.maand.split("-").map(Number);
+        return `<tr><td>${MAANDEN[mm - 1]} ${j}</td><td>${num(f.stroom, 0)}</td><td>${num(f.gas, 0)}</td><td><button data-maand="${f.maand}" class="weg-factuur">Verwijder</button></td></tr>`;
+      }).join("") + "</table>" : "";
+  document.querySelectorAll("button.weg-factuur").forEach(b => b.onclick = async () => {
+    await fetch("/api/factuur?maand=" + b.dataset.maand, {method: "DELETE"}); laad();
+  });
+
   // --- handmatige standen
   $("lijst-standen").innerHTML = s.handmatig.length
     ? `<table><tr><th>Ingevulde standen</th><th>Stroom kWh</th><th>Gas m³</th><th></th></tr>` + s.handmatig.map(h =>
@@ -432,7 +457,7 @@ async function laad() {
 
   // --- dagtabel
   const rijen = m.dagen.filter(d => d.cumulatief != null).map(d =>
-    `<tr><td>${d.dag} ${mn}${d.geschat ? " (geschat)" : ""}${d.afronding_stroom || d.afronding_gas ? " (incl. afronding)" : ""}</td><td>${num(d.stroom, 2)}</td>${s.heeft_gas ? `<td>${num(d.gas, 2)}</td>` : ""}<td>${eur(d.kosten)}</td><td>${eur(d.cumulatief)}</td></tr>`).join("");
+    `<tr><td>${d.dag} ${mn}${d.geschat ? " (geschat)" : ""}${d.afronding_stroom || d.afronding_gas ? (d.correctie === "factuur" ? " (incl. correctie factuur)" : " (incl. afronding)") : ""}</td><td>${num(d.stroom, 2)}</td>${s.heeft_gas ? `<td>${num(d.gas, 2)}</td>` : ""}<td>${eur(d.kosten)}</td><td>${eur(d.cumulatief)}</td></tr>`).join("");
   $("tabel").innerHTML =
     `<p>Tarieven op 1 ${mn}: stroom € ${num(m.tarief.stroom, 5)}/kWh${s.heeft_gas ? `, gas € ${num(m.tarief.gas, 5)}/m³` : ""}, vaste kosten ${eur(m.tarief.vast)}/maand, termijn ${eur(m.tarief.termijn)}.
      ${m.tarief.afronden ? "Afgesloten maanden worden afgerond zoals leveranciers doen: hele kWh per telwerk (normaal en dal) en hele m³, gemeten op de 1e van de maand." : "Deze periode wordt niet afgerond."}</p>
@@ -460,6 +485,13 @@ $("form-stand").onsubmit = async ev => {
   const r = await (await fetch("/api/meterstand", {method: "POST", body: JSON.stringify(Object.fromEntries(f))})).json();
   $("melding-stand").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
   if (r.ok) { ev.target.stroom.value = ""; ev.target.gas.value = ""; laad(); }
+};
+
+$("form-factuur").onsubmit = async ev => {
+  ev.preventDefault();
+  const r = await (await fetch("/api/factuur", {method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(ev.target)))})).json();
+  $("melding-factuur").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
+  if (r.ok) { ev.target.reset(); laad(); }
 };
 
 $("form-tarief").onsubmit = async ev => {

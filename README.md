@@ -62,6 +62,13 @@ vanaf wanneer hij geldt. Oudere maanden worden dan met de tarieven van dat momen
 Vóór de eerste periode gelden de tarieven uit `config.json`.
 Je kunt periodes ook als CSV inlezen (kolommen: `vanaf,stroom,gas,vast,termijn,afronden`).
 
+## Precies zoals de factuur
+
+Leveranciers rekenen met hele kWh per telwerk en hele m³ (zet **Afronden** aan bij de tariefperiode).
+Bij gas rekenen sommige leveranciers ook nog om (bijvoorbeeld voor temperatuur), waardoor de factuur een paar procent
+afwijkt van wat de P1-meter meet. Vul daarom onder **Verbruik volgens je facturen** per maand de kWh en m³ van je factuur in:
+die maand rekent het dashboard dan precies zoals de factuur.
+
 ## Handige commando's op de Pi
 
 - Kijken of het draait: `sudo systemctl status p1-dashboard`

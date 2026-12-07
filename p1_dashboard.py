@@ -63,6 +63,13 @@ db.execute(
         termijn REAL              -- termijnbedrag per maand
     )"""
 )
+db.execute(
+    """CREATE TABLE IF NOT EXISTS facturen (
+        maand TEXT PRIMARY KEY,   -- JJJJ-MM
+        stroom REAL,              -- kWh volgens de factuur
+        gas REAL                  -- m3 volgens de factuur
+    )"""
+)
 if "afronden" not in [r[1] for r in db.execute("PRAGMA table_info(tarieven)")]:
     # 1 = rekenen met hele kWh/m³ per telwerk, zoals de meeste leveranciers op de factuur
     db.execute("ALTER TABLE tarieven ADD COLUMN afronden INTEGER DEFAULT 1")
@@ -283,6 +290,12 @@ def importeer_csv(tekst):
     }
 
 
+def facturen_lijst():
+    with db_lock:
+        return [{"maand": r[0], "stroom": r[1], "gas": r[2]}
+                for r in db.execute("SELECT maand, stroom, gas FROM facturen ORDER BY maand DESC")]
+
+
 def ja(v):
     return str(v).strip().lower() not in ("0", "nee", "no", "false", "n", "")
 
@@ -461,12 +474,13 @@ def maand_data(data, jaar, maand):
                 kg = gas_kosten(rij["gas"], d)
                 k_stroom += ks
                 k_gas += kg
-                rij["kosten"] = round(ks + kg + vd, 2)
+                rij["_kosten"] = ks + kg + vd   # onafgerond, voor het optellen
+                rij["kosten"] = round(rij["_kosten"], 2)
                 if d < vandaag:
                     var_totaal += ks + kg
                     dagen_met_data += 1
                     dagen_geschat += rij["geschat"]
-            opgeteld += rij["kosten"] if rij["kosten"] is not None else vd
+            opgeteld += rij.pop("_kosten", vd)
             rij["cumulatief"] = round(opgeteld, 2)
         dagen.append(rij)
 
@@ -477,30 +491,41 @@ def maand_data(data, jaar, maand):
     # Het verschil met de exacte P1 cijfers boeken we op de laatste dag van de maand.
     afronding = {"stroom": 0.0, "gas": 0.0}
     volgende = date(jaar, maand, dagen_in_maand) + timedelta(days=1)
-    if compleet and tarief(date(jaar, maand, 1))["afronden"] and ts(volgende) <= nu:
+    with db_lock:
+        factuur = db.execute("SELECT stroom, gas FROM facturen WHERE maand = ?", (f"{jaar}-{maand:02d}",)).fetchone()
+    correctie = None
+    if factuur and ts(volgende) <= nu:
+        correctie = "factuur"
+    elif compleet and tarief(date(jaar, maand, 1))["afronden"] and ts(volgende) <= nu:
+        correctie = "afronding"
+    if correctie:
         laatste_dag = dagen[-1]
         d_laatst = date(jaar, maand, dagen_in_maand)
         a, b = ts(date(jaar, maand, 1)), ts(volgende)
         hele = lambda kol: [stand_op(data, t, kol)[0] for t in (a, b)]
-        t1, t2 = hele(4), hele(5)
-        if None not in t1 + t2:
-            stroom_factuur = (math.floor(t1[1]) - math.floor(t1[0])) + (math.floor(t2[1]) - math.floor(t2[0]))
+        if correctie == "factuur":
+            stroom_factuur, gas_factuur = factuur
         else:
-            st = hele(1)
-            stroom_factuur = math.floor(st[1]) - math.floor(st[0]) if None not in st else None
-        gs = hele(3)
-        gas_factuur = math.floor(gs[1]) - math.floor(gs[0]) if None not in gs else None
+            t1, t2 = hele(4), hele(5)
+            if None not in t1 + t2:
+                stroom_factuur = (math.floor(t1[1]) - math.floor(t1[0])) + (math.floor(t2[1]) - math.floor(t2[0]))
+            else:
+                st = hele(1)
+                stroom_factuur = math.floor(st[1]) - math.floor(st[0]) if None not in st else None
+            gs = hele(3)
+            gas_factuur = math.floor(gs[1]) - math.floor(gs[0]) if None not in gs else None
         som_stroom = sum(r["stroom"] or 0 for r in dagen)
         som_gas = sum(r["gas"] or 0 for r in dagen)
         if stroom_factuur is not None:
             afronding["stroom"] = stroom_factuur - som_stroom
-        if gas_factuur is not None and som_gas:
+        if gas_factuur is not None and (som_gas or correctie == "factuur"):
             afronding["gas"] = gas_factuur - som_gas
         extra_s = afronding["stroom"] * tarief(d_laatst)["stroom"]
         extra_g = afronding["gas"] * tarief(d_laatst)["gas"]
         k_stroom += extra_s
         k_gas += extra_g
         opgeteld += extra_s + extra_g
+        laatste_dag["correctie"] = correctie
         laatste_dag["afronding_stroom"] = round(afronding["stroom"], 3)
         laatste_dag["afronding_gas"] = round(afronding["gas"], 3)
         laatste_dag["kosten"] = round((laatste_dag["kosten"] or 0) + extra_s + extra_g, 2)
@@ -517,6 +542,7 @@ def maand_data(data, jaar, maand):
         "stroom": round(som("stroom") + afronding["stroom"], 2),
         "terug": som("terug"),
         "gas": round(som("gas") + afronding["gas"], 2),
+        "correctie": correctie,
         "afronding_stroom": round(afronding["stroom"], 3),
         "afronding_gas": round(afronding["gas"], 3),
         "kosten_stroom": round(k_stroom, 2),
@@ -581,6 +607,7 @@ def samenvatting(maand_param=None):
         "tarieven": {**{k: CFG[k] for k in ("stroom_prijs_per_kwh", "gas_prijs_per_m3", "vaste_kosten_per_maand", "termijnbedrag_per_maand", "salderen")},
                      "afronden": CFG.get("afronden_zoals_leverancier", True)},
         "perioden": [{"vanaf": v.isoformat(), **t} for v, t in PERIODEN],
+        "facturen": facturen_lijst(),
         "gisteren": gis,
         "uren": uren,
         "maand": maand_data(data, jaar, maand),
@@ -669,6 +696,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("vul een stroom- of gasstand in")
                 opslaan(ts(dag), stroom, None, gas, bron="handmatig")
                 self.json({"ok": True})
+            elif url.path == "/api/factuur":
+                d = json.loads(body)
+                jaar, maand = map(int, d["maand"].split("-"))
+                getal = lambda v: float(str(v).replace(",", ".")) if v not in (None, "") else None
+                with db_lock:
+                    db.execute("INSERT OR REPLACE INTO facturen VALUES (?,?,?)",
+                               (f"{jaar}-{maand:02d}", getal(d.get("stroom")), getal(d.get("gas"))))
+                    db.commit()
+                self.json({"ok": True})
             elif url.path == "/api/tarief":
                 d = json.loads(body)
                 tarief_opslaan(d["vanaf"], d["stroom"], d["gas"], d["vast"], d["termijn"], d.get("afronden", "nee"))
@@ -692,6 +728,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/meterstand" and "ts" in q:
             with db_lock:
                 db.execute("DELETE FROM standen WHERE ts = ? AND bron = 'handmatig'", (int(q["ts"][0]),))
+                db.commit()
+            self.json({"ok": True})
+        elif url.path == "/api/factuur" and "maand" in q:
+            with db_lock:
+                db.execute("DELETE FROM facturen WHERE maand = ?", (q["maand"][0],))
                 db.commit()
             self.json({"ok": True})
         elif url.path == "/api/tarief" and "vanaf" in q:
