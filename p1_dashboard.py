@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, urlparse
 MAP = os.path.dirname(os.path.abspath(__file__))
 DEMO = "--demo" in sys.argv
 DB_PAD = os.path.join(MAP, "demo_data.db" if DEMO else "p1_data.db")
-GROTE_GAT = 3 * 3600  # langer dan 3 uur geen meting = waarde is geschat
+MAX_AFSTAND = 30 * 60  # meer dan een half uur van een echte meting af = waarde is geschat
 
 CONFIG_PAD = os.path.join(MAP, "config.json")
 if not os.path.exists(CONFIG_PAD):
@@ -407,7 +407,7 @@ def stand_op(data, tijd, kolom):
     if i == len(tijden):
         return (waarden[-1], False) if tijd - tijden[-1] <= 900 else (None, False)
     t0, t1, v0, v1 = tijden[i - 1], tijden[i], waarden[i - 1], waarden[i]
-    return v0 + (v1 - v0) * (tijd - t0) / (t1 - t0), (t1 - t0) > GROTE_GAT
+    return v0 + (v1 - v0) * (tijd - t0) / (t1 - t0), min(tijd - t0, t1 - tijd) > MAX_AFSTAND
 
 
 def verschil(data, t0, t1, kolom):
