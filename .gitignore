@@ -1,0 +1,5 @@
+# Eigen instellingen en meetgegevens: niet op GitHub
+config.json
+*.db
+*.zip
+__pycache__/

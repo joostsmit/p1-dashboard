@@ -1,0 +1,13 @@
+{
+  "meter_ip": "192.168.1.50",
+  "poort": 8080,
+  "meet_interval_seconden": 300,
+
+  "stroom_prijs_per_kwh": 0.27,
+  "gas_prijs_per_m3": 1.35,
+  "teruglever_vergoeding_per_kwh": 0.05,
+  "salderen": true,
+
+  "vaste_kosten_per_maand": 30.00,
+  "termijnbedrag_per_maand": 150.00
+}

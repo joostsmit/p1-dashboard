@@ -1,0 +1,64 @@
+# P1 Energie Dashboard
+
+Dashboard voor de HomeWizard P1 meter: verbruik van gisteren (per uur), de opbouw van je maandrekening
+en eerdere maanden. Draait op bijvoorbeeld een Raspberry Pi, alleen standaard Python nodig.
+
+![voorbeeld](voorbeeld.png)
+
+## Installeren op een Raspberry Pi
+
+Zet eerst de **lokale API** aan in de HomeWizard Energy app (Instellingen → Meters → jouw P1 meter → Lokale API).
+
+Op de Pi:
+```
+sudo apt-get install -y git
+git clone https://github.com/joostsmit/p1-dashboard.git
+cd p1-dashboard
+cp config.voorbeeld.json config.json
+nano config.json
+bash installeer_pi.sh
+```
+Vul in `config.json` het IP-adres van de meter en je tarieven in (opslaan in nano: Ctrl+O, Enter, Ctrl+X).
+Open daarna `http://<naam-van-de-pi>.local:8080`.
+
+Heb je de map al zonder git (uit een zip)? Koppel hem dan eenmalig:
+```
+curl -sL https://raw.githubusercontent.com/joostsmit/p1-dashboard/main/koppel_aan_github.sh | bash
+```
+
+## Bijwerken
+
+Klik onderaan het dashboard op **Bijwerken**. De nieuwste versie wordt opgehaald en het dashboard herstart.
+`config.json` en je metingen (`p1_data.db`) blijven staan; die staan niet op GitHub.
+
+## Gegevens van vóór de start
+
+De P1 meter bewaart zelf geen geschiedenis. Onderaan het dashboard (**Oudere gegevens toevoegen**):
+
+1. **Meterstand invullen**, bijvoorbeeld de stand op de 1e van de maand (stroom = normaal + dal samen).
+   Het verbruik tussen twee standen wordt gelijk over de dagen verdeeld (lichte staven = geschat).
+2. **CSV inlezen** uit de HomeWizard Energy app (Energy+): Instellingen → Grafieken → P1 meter →
+   Exporteer grafiekdata. Doe het voor stroom én gas.
+
+## config.json
+
+| Instelling | Wat |
+|---|---|
+| `meter_ip` | IP-adres van de P1 meter |
+| `stroom_prijs_per_kwh` | Prijs per kWh inclusief energiebelasting en btw |
+| `gas_prijs_per_m3` | Prijs per m³ inclusief belasting en btw |
+| `teruglever_vergoeding_per_kwh` | Alleen gebruikt als `salderen` op `false` staat |
+| `salderen` | `true` = teruglevering wordt van je verbruik afgetrokken |
+| `vaste_kosten_per_maand` | Vastrecht + netbeheer − vermindering energiebelasting |
+| `termijnbedrag_per_maand` | Je maandelijkse voorschot, ter vergelijking |
+
+Na aanpassen: `sudo systemctl restart p1-dashboard`
+
+## Handige commando's op de Pi
+
+- Kijken of het draait: `sudo systemctl status p1-dashboard`
+- Meldingen bekijken: `journalctl -u p1-dashboard -f` (stoppen met Ctrl+C)
+- Herstarten: `sudo systemctl restart p1-dashboard`
+
+Zonder Pi (Windows/Mac): `python3 p1_dashboard.py` en open http://localhost:8080.
+Demo met nepdata: `python3 p1_dashboard.py --demo`.
