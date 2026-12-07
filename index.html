@@ -152,37 +152,23 @@
     <div class="melding" id="melding-factuur"></div>
   </div>
 
-  <h2>Oudere gegevens toevoegen</h2>
-  <div class="grid2">
-    <div class="card">
-      <h3>Meterstand invullen</h3>
-      <div class="sub">Bijvoorbeeld de stand op de 1e van de maand. Te vinden in de app of op de site van je energieleverancier, of op de meter zelf. Stroom = normaal + dal bij elkaar opgeteld.</div>
-      <form id="form-stand">
-        <label class="veld">Datum (begin van de dag)<input type="date" name="datum" required></label>
-        <label class="veld">Stroom (kWh)<input type="number" step="0.001" name="stroom" placeholder="bijv. 12345,678"></label>
-        <label class="veld">Gas (m³)<input type="number" step="0.001" name="gas" placeholder="bijv. 4567,890"></label>
-        <button class="primair" type="submit">Opslaan</button>
-      </form>
-      <div class="melding" id="melding-stand"></div>
-      <div id="lijst-standen"></div>
+  <h2>Gegevens inlezen</h2>
+  <div class="card">
+    <h3>CSV uit de HomeWizard app inlezen</h3>
+    <div class="sub">
+      <ol>
+        <li>HomeWizard Energy app → Instellingen → Grafieken → kies je P1 meter → <i>Exporteer grafiekdata</i>.</li>
+        <li>Kies een periode en <b>per kwartier</b> (of per uur/dag). Doe dit voor stroom en ook voor gas.</li>
+        <li>Kies de bestanden hieronder. Meerdere bestanden tegelijk mag, ook een tarievenbestand.</li>
+      </ol>
     </div>
-    <div class="card">
-      <h3>CSV uit de HomeWizard app inlezen</h3>
-      <div class="sub">
-        <ol>
-          <li>HomeWizard Energy app → Instellingen → Grafieken → kies je P1 meter → <i>Exporteer grafiekdata</i>.</li>
-          <li>Kies een periode en <b>per dag</b> (of per kwartier/uur). Doe dit voor stroom en ook voor gas.</li>
-          <li>Kies het bestand hieronder. Meerdere bestanden mag.</li>
-        </ol>
-        Exporteren kan alleen met een HomeWizard Energy+ abonnement. Zonder abonnement: vul meterstanden in (links).
-      </div>
-      <form id="form-csv">
-        <input type="file" id="csv-bestand" accept=".csv,text/csv" multiple style="width:auto">
-        <button class="primair" type="submit">Inlezen</button>
-      </form>
-      <div class="melding" id="melding-csv"></div>
-      <button id="wis-csv" style="display:none;margin-top:8px">Alle ingelezen CSV-gegevens wissen</button>
-    </div>
+    <form id="form-csv">
+      <input type="file" id="csv-bestand" accept=".csv,text/csv" multiple style="width:auto">
+      <button class="primair" type="submit">Inlezen</button>
+    </form>
+    <div class="melding" id="melding-csv"></div>
+    <button id="wis-csv" style="display:none;margin-top:8px">Alle ingelezen CSV-gegevens wissen</button>
+    <div id="lijst-standen" style="margin-top:12px"></div>
   </div>
 
   <details>
@@ -384,9 +370,9 @@ async function laad() {
   const verschil = verwacht - m.termijnbedrag;
   let melding = "";
   if (!m.dagen_met_data && !(m.lopend && m.dagen[m.vandaag - 1].kosten != null))
-    melding = `<div class="banner">Nog geen verbruik bekend voor ${mn}. Vul hieronder de meterstand van 1 ${mn} in, dan rekent het dashboard het verbruik tot nu uit.</div>`;
+    melding = `<div class="banner">Nog geen verbruik bekend voor ${mn}. Lees onderaan een HomeWizard-export in die ${mn} bevat.</div>`;
   else if (m.dagen_geschat)
-    melding = `<div class="banner">${m.dagen_geschat} ${m.dagen_geschat === 1 ? "dag is" : "dagen zijn"} geschat: het verbruik tussen twee meterstanden is gelijk over de dagen verdeeld.</div>`;
+    melding = `<div class="banner">${m.dagen_geschat} ${m.dagen_geschat === 1 ? "dag is" : "dagen zijn"} geschat: het verbruik tussen twee metingen is gelijk over de dagen verdeeld.</div>`;
   $("maand-melding").innerHTML = melding;
 
   let tm = tile(m.lopend ? "Kosten tot nu" : "Kosten", eur(m.tot_nu), m.lopend ? `dag ${m.vandaag} van ${m.dagen_in_maand}` : (m.compleet ? "hele maand" : `${m.dagen_met_data} van ${m.dagen_in_maand} dagen bekend`));
@@ -447,7 +433,7 @@ async function laad() {
 
   // --- handmatige standen
   $("lijst-standen").innerHTML = s.handmatig.length
-    ? `<table><tr><th>Ingevulde standen</th><th>Stroom kWh</th><th>Gas m³</th><th></th></tr>` + s.handmatig.map(h =>
+    ? `<div class="sub">Eerder met de hand ingevulde standen:</div><table><tr><th>Datum</th><th>Stroom kWh</th><th>Gas m³</th><th></th></tr>` + s.handmatig.map(h =>
         `<tr><td>${new Date(h.datum).toLocaleDateString("nl-NL", {day: "numeric", month: "long", year: "numeric"})}</td><td>${num(h.stroom, 3)}</td><td>${num(h.gas, 3)}</td><td><button data-ts="${h.ts}" class="weg">Verwijder</button></td></tr>`).join("") + "</table>"
     : "";
   document.querySelectorAll("button.weg").forEach(b => b.onclick = async () => {
@@ -476,18 +462,6 @@ function verschuif(stap) {
 $("vorige").onclick = () => verschuif(-1);
 $("volgende").onclick = () => verschuif(1);
 $("naar-nu").onclick = () => { gekozenMaand = null; laad(); };
-
-// standaard: 1e van deze maand
-const nu = new Date();
-document.querySelector("#form-stand [name=datum]").value = maandKey(nu.getFullYear(), nu.getMonth() + 1) + "-01";
-
-$("form-stand").onsubmit = async ev => {
-  ev.preventDefault();
-  const f = new FormData(ev.target);
-  const r = await (await fetch("/api/meterstand", {method: "POST", body: JSON.stringify(Object.fromEntries(f))})).json();
-  $("melding-stand").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
-  if (r.ok) { ev.target.stroom.value = ""; ev.target.gas.value = ""; laad(); }
-};
 
 // keuzelijsten maand en jaar (werkt in elke browser); standaard: vorige maand
 (() => {
@@ -543,7 +517,7 @@ $("form-csv").onsubmit = async ev => {
 };
 
 $("wis-csv").onclick = async () => {
-  if (!confirm("Alle ingelezen CSV-gegevens wissen? Je eigen metingen en ingevulde meterstanden blijven staan.")) return;
+  if (!confirm("Alle ingelezen CSV-gegevens wissen? Wat de Pi zelf gemeten heeft blijft staan.")) return;
   const r = await (await fetch("/api/csv", {method: "DELETE"})).json();
   $("melding-csv").innerHTML = `<span class="good">${r.aantal} ingelezen standen gewist.</span>`;
   laad();

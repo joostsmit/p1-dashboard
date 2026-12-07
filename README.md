@@ -33,12 +33,9 @@ Klik onderaan het dashboard op **Bijwerken**. De nieuwste versie wordt opgehaald
 
 ## Gegevens van vóór de start
 
-De P1 meter bewaart zelf geen geschiedenis. Onderaan het dashboard (**Oudere gegevens toevoegen**):
-
-1. **Meterstand invullen**, bijvoorbeeld de stand op de 1e van de maand (stroom = normaal + dal samen).
-   Het verbruik tussen twee standen wordt gelijk over de dagen verdeeld (lichte staven = geschat).
-2. **CSV inlezen** uit de HomeWizard Energy app (Energy+): Instellingen → Grafieken → P1 meter →
-   Exporteer grafiekdata. Doe het voor stroom én gas.
+De P1 meter bewaart zelf geen geschiedenis. Lees onderaan het dashboard (**Gegevens inlezen**) een CSV-export
+uit de HomeWizard Energy app in (Energy+): Instellingen → Grafieken → P1 meter → Exporteer grafiekdata.
+Doe het voor stroom én gas, bij voorkeur per kwartier.
 
 ## config.json
 

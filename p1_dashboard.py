@@ -5,7 +5,7 @@ P1 Energie Dashboard voor de HomeWizard P1 meter.
 - Leest elke paar minuten de meterstanden uit (lokale API v1).
 - Slaat ze op in p1_data.db (SQLite).
 - Toont een dashboard op http://localhost:8080
-- Oudere gegevens: meterstanden invullen of een CSV-export van de HomeWizard app inlezen.
+- Oudere gegevens: een CSV-export van de HomeWizard app inlezen.
 
 Starten:         python3 p1_dashboard.py
 Demo (nep data): python3 p1_dashboard.py --demo
@@ -367,7 +367,7 @@ def maak_demo_data():
         gas += (0.12 if 6 <= u <= 22 else 0.04) * random.uniform(0.6, 1.4) / 12
         rijen.append((int(t.timestamp()), round(imp, 3), round(exp, 3), round(gas, 3), "meter"))
         t += timedelta(minutes=5)
-    # handmatige meterstanden aan het begin van eerdere maanden (lijkt op wat de gebruiker invult)
+    # meterstanden op de 1e van eerdere maanden (alsof ze uit een CSV-export komen)
     b_imp, b_gas = 12000.0, 4500.0
     m = date.today().replace(day=1)
     for _ in range(4):
@@ -381,7 +381,7 @@ def maak_demo_data():
         dagen = (start.date() - d).days
         rijen.append((int(datetime(d.year, d.month, d.day).timestamp()),
                       round(b_imp - dagen * random.uniform(9, 11), 3), 0.0,
-                      round(b_gas - dagen * random.uniform(1.6, 2.6), 3), "handmatig"))
+                      round(b_gas - dagen * random.uniform(1.6, 2.6), 3), "csv"))
     with db_lock:
         db.executemany("INSERT OR REPLACE INTO standen (ts, import_kwh, export_kwh, gas_m3, bron) VALUES (?,?,?,?,?)", rijen)
         db.commit()
@@ -708,16 +708,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         try:
-            if url.path == "/api/meterstand":
-                d = json.loads(body)
-                dag = date.fromisoformat(d["datum"])
-                stroom = float(d["stroom"]) if d.get("stroom") not in (None, "") else None
-                gas = float(d["gas"]) if d.get("gas") not in (None, "") else None
-                if stroom is None and gas is None:
-                    raise ValueError("vul een stroom- of gasstand in")
-                opslaan(ts(dag), stroom, None, gas, bron="handmatig")
-                self.json({"ok": True})
-            elif url.path == "/api/factuur":
+            if url.path == "/api/factuur":
                 d = json.loads(body)
                 jaar, maand = lees_maand(d["maand"])
                 getal = lambda v: float(str(v).replace(",", ".")) if v not in (None, "") else None
