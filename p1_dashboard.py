@@ -290,6 +290,27 @@ def importeer_csv(tekst):
     }
 
 
+MAANDNAMEN = ["jan", "feb", "maa", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
+
+
+def lees_maand(tekst):
+    """'2026-10', '10-2026', '10/2026', 'oktober 2026', 'okt 2026', 'Oct 2026' -> (2026, 10)"""
+    t = str(tekst).strip().lower().replace("/", " ").replace("-", " ").replace(".", " ")
+    delen = t.split()
+    jaar = next((int(d) for d in delen if d.isdigit() and len(d) == 4), None)
+    maand = next((int(d) for d in delen if d.isdigit() and len(d) <= 2), None)
+    if maand is None:
+        engels = {"mar": 3, "may": 5, "oct": 10}
+        for d in delen:
+            if d[:3] in MAANDNAMEN:
+                maand = MAANDNAMEN.index(d[:3]) + 1
+            elif d[:3] in engels:
+                maand = engels[d[:3]]
+    if not jaar or not maand or not 1 <= maand <= 12:
+        raise ValueError(f"maand niet herkend: '{tekst}' (gebruik bijvoorbeeld 2026-10)")
+    return jaar, maand
+
+
 def facturen_lijst():
     with db_lock:
         return [{"maand": r[0], "stroom": r[1], "gas": r[2]}
@@ -698,7 +719,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"ok": True})
             elif url.path == "/api/factuur":
                 d = json.loads(body)
-                jaar, maand = map(int, d["maand"].split("-"))
+                jaar, maand = lees_maand(d["maand"])
                 getal = lambda v: float(str(v).replace(",", ".")) if v not in (None, "") else None
                 with db_lock:
                     db.execute("INSERT OR REPLACE INTO facturen VALUES (?,?,?)",

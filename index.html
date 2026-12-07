@@ -53,6 +53,7 @@
   button.primair { background: var(--stroom); border-color: var(--stroom); color: #fff; }
   form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-top: 10px; }
   label.veld { display: flex; flex-direction: column; font-size: 13px; color: var(--text2); gap: 3px; }
+  select { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); height: 32px; }
   input { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); width: 150px; }
   .melding { font-size: 13px; margin-top: 8px; min-height: 18px; }
   table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -142,7 +143,8 @@
       het verschil met de P1-meting wordt op de laatste dag van de maand geboekt. Zonder factuur gebruikt het dashboard de P1-meting (met afronding als die aan staat).</div>
     <div id="lijst-facturen"></div>
     <form id="form-factuur">
-      <label class="veld">Maand<input type="month" name="maand" required></label>
+      <label class="veld">Maand<select name="maand_nr" id="factuur-maand"></select></label>
+      <label class="veld">Jaar<select name="jaar" id="factuur-jaar"></select></label>
       <label class="veld">Stroom (kWh)<input type="number" step="0.001" name="stroom" style="width:120px"></label>
       <label class="veld">Gas (m³)<input type="number" step="0.001" name="gas" style="width:120px"></label>
       <button class="primair" type="submit">Opslaan</button>
@@ -487,11 +489,21 @@ $("form-stand").onsubmit = async ev => {
   if (r.ok) { ev.target.stroom.value = ""; ev.target.gas.value = ""; laad(); }
 };
 
+// keuzelijsten maand en jaar (werkt in elke browser); standaard: vorige maand
+(() => {
+  const vorig = new Date(); vorig.setDate(1); vorig.setMonth(vorig.getMonth() - 1);
+  $("factuur-maand").innerHTML = MAANDEN.map((n, i) => `<option value="${i + 1}" ${i === vorig.getMonth() ? "selected" : ""}>${n}</option>`).join("");
+  const jaren = []; for (let j = new Date().getFullYear(); j >= new Date().getFullYear() - 5; j--) jaren.push(j);
+  $("factuur-jaar").innerHTML = jaren.map(j => `<option ${j === vorig.getFullYear() ? "selected" : ""}>${j}</option>`).join("");
+})();
+
 $("form-factuur").onsubmit = async ev => {
   ev.preventDefault();
-  const r = await (await fetch("/api/factuur", {method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(ev.target)))})).json();
+  const f = Object.fromEntries(new FormData(ev.target));
+  f.maand = `${f.jaar}-${String(f.maand_nr).padStart(2, "0")}`;
+  const r = await (await fetch("/api/factuur", {method: "POST", body: JSON.stringify(f)})).json();
   $("melding-factuur").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
-  if (r.ok) { ev.target.reset(); laad(); }
+  if (r.ok) { ev.target.stroom.value = ""; ev.target.gas.value = ""; laad(); }
 };
 
 $("form-tarief").onsubmit = async ev => {
