@@ -54,6 +54,15 @@ db.execute(
         gas_m3 REAL               -- totaal gas (leeg als er geen gasmeter is)
     )"""
 )
+db.execute(
+    """CREATE TABLE IF NOT EXISTS tarieven (
+        vanaf TEXT PRIMARY KEY,   -- datum JJJJ-MM-DD, geldt tot de volgende periode
+        stroom REAL,              -- prijs per kWh
+        gas REAL,                 -- prijs per m3
+        vast REAL,                -- vaste kosten per maand (vastrecht + netbeheer - vermindering energiebelasting)
+        termijn REAL              -- termijnbedrag per maand
+    )"""
+)
 if "bron" not in [r[1] for r in db.execute("PRAGMA table_info(standen)")]:
     db.execute("ALTER TABLE standen ADD COLUMN bron TEXT DEFAULT 'meter'")  # meter / handmatig / csv
 db.commit()
@@ -149,6 +158,10 @@ def importeer_csv(tekst):
     data = [r for r in rijen[1:] if any(c.strip() for c in r)]
     if not data:
         raise ValueError("geen regels gevonden in het bestand")
+
+    if any("vanaf" in k for k in kop):
+        komma = scheiding == ";" and any("," in c for r in data for c in r)
+        return importeer_tarieven(data, kop, komma)
 
     tijd_kol = next((i for i, k in enumerate(kop) if any(w in k for w in ("time", "tijd", "date", "datum"))), 0)
     kolommen = {
@@ -249,6 +262,30 @@ def importeer_csv(tekst):
     }
 
 
+def tarief_opslaan(vanaf, stroom, gas, vast, termijn):
+    with db_lock:
+        db.execute("INSERT OR REPLACE INTO tarieven VALUES (?,?,?,?,?)",
+                   (date.fromisoformat(vanaf).isoformat(), float(stroom), float(gas), float(vast), float(termijn)))
+        db.commit()
+
+
+def importeer_tarieven(rijen, kop, komma):
+    """CSV met kolommen: vanaf, stroom, gas, vast, termijn (kolomnamen mogen langer zijn, bijv. stroom_prijs_per_kwh)."""
+    def kol(woord):
+        for i, k in enumerate(kop):
+            if woord in k:
+                return i
+        raise ValueError(f"kolom '{woord}' ontbreekt in het tarievenbestand")
+    i_vanaf, i_s, i_g, i_v, i_t = kol("vanaf"), kol("stroom"), kol("gas"), kol("vast"), kol("termijn")
+    n = 0
+    for r in rijen:
+        vanaf = date.fromtimestamp(lees_tijd(r[i_vanaf])).isoformat()
+        tarief_opslaan(vanaf, *(lees_getal(r[i], komma) for i in (i_s, i_g, i_v, i_t)))
+        n += 1
+    return {"aantal": n, "van": rijen[0][i_vanaf], "tot": rijen[-1][i_vanaf], "soort": {"tarieven": "tariefperiodes"},
+            "overgeslagen": 0, "eerste_fout": None, "tarieven": True}
+
+
 # ---------------------------------------------------------------- demo data
 def maak_demo_data():
     with db_lock:
@@ -323,11 +360,41 @@ def verschil(data, t0, t1, kolom):
     return round(max(0.0, b - a), 3), ga or gb
 
 
-def stroom_kosten(stroom, terug):
+PERIODEN = []  # [(vanaf, tarief)], oplopend; wordt bij elke samenvatting vernieuwd
+
+
+def laad_perioden():
+    global PERIODEN
+    with db_lock:
+        rijen = db.execute("SELECT vanaf, stroom, gas, vast, termijn FROM tarieven ORDER BY vanaf").fetchall()
+    PERIODEN = [(date.fromisoformat(r[0]), {"stroom": r[1], "gas": r[2], "vast": r[3], "termijn": r[4]}) for r in rijen]
+
+
+def tarief(d):
+    """Tarieven die gelden op dag d: de laatste periode die op of voor d begint, anders config.json."""
+    t = {"stroom": CFG["stroom_prijs_per_kwh"], "gas": CFG["gas_prijs_per_m3"],
+         "vast": CFG["vaste_kosten_per_maand"], "termijn": CFG["termijnbedrag_per_maand"]}
+    for vanaf, p in PERIODEN:
+        if vanaf <= d:
+            t = p
+    return t
+
+
+def vast_per_dag(d):
+    # vaste kosten worden per dag berekend (zoals energieleveranciers doen): maandbedrag x 12 / 365
+    return tarief(d)["vast"] * 12 / 365
+
+
+def stroom_kosten(stroom, terug, d):
     s, t = stroom or 0, terug or 0
+    prijs = tarief(d)["stroom"]
     if CFG.get("salderen", True):
-        return (s - t) * CFG["stroom_prijs_per_kwh"]
-    return s * CFG["stroom_prijs_per_kwh"] - t * CFG["teruglever_vergoeding_per_kwh"]
+        return (s - t) * prijs
+    return s * prijs - t * CFG["teruglever_vergoeding_per_kwh"]
+
+
+def gas_kosten(gas, d):
+    return (gas or 0) * tarief(d)["gas"]
 
 
 def ts(d, uur=0):
@@ -346,7 +413,7 @@ def maand_data(data, jaar, maand):
     nu = time.time()
     lopend = (jaar, maand) == (vandaag.year, vandaag.month)
     dagen_in_maand = calendar.monthrange(jaar, maand)[1]
-    vast_per_dag = CFG["vaste_kosten_per_maand"] / dagen_in_maand
+    vast_maand = sum(vast_per_dag(date(jaar, maand, n)) for n in range(1, dagen_in_maand + 1))
     dagen, opgeteld = [], 0.0
     k_stroom = k_gas = k_vast = var_totaal = 0.0
     dagen_met_data = dagen_geschat = 0
@@ -356,24 +423,25 @@ def maand_data(data, jaar, maand):
         if d <= vandaag:
             t0 = ts(d)
             rij.update(periode(data, t0, min(t0 + 86400, nu)))
-            k_vast += vast_per_dag
+            vd = vast_per_dag(d)
+            k_vast += vd
             if rij["stroom"] is not None or rij["gas"] is not None:
-                ks = stroom_kosten(rij["stroom"], rij["terug"])
-                kg = (rij["gas"] or 0) * CFG["gas_prijs_per_m3"]
+                ks = stroom_kosten(rij["stroom"], rij["terug"], d)
+                kg = gas_kosten(rij["gas"], d)
                 k_stroom += ks
                 k_gas += kg
-                rij["kosten"] = round(ks + kg + vast_per_dag, 2)
+                rij["kosten"] = round(ks + kg + vd, 2)
                 if d < vandaag:
                     var_totaal += ks + kg
                     dagen_met_data += 1
                     dagen_geschat += rij["geschat"]
-            opgeteld += rij["kosten"] if rij["kosten"] is not None else vast_per_dag
+            opgeteld += rij["kosten"] if rij["kosten"] is not None else vd
             rij["cumulatief"] = round(opgeteld, 2)
         dagen.append(rij)
 
     gem_var = var_totaal / dagen_met_data if dagen_met_data else 0
     compleet = dagen_met_data == dagen_in_maand
-    verwachting = opgeteld if compleet else gem_var * dagen_in_maand + CFG["vaste_kosten_per_maand"]
+    verwachting = opgeteld if compleet else gem_var * dagen_in_maand + vast_maand
     som = lambda k: round(sum(r[k] or 0 for r in dagen), 2)
     return {
         "jaar": jaar,
@@ -390,7 +458,8 @@ def maand_data(data, jaar, maand):
         "kosten_vast": round(k_vast, 2),
         "tot_nu": round(opgeteld, 2),
         "verwachting": round(verwachting, 2),
-        "termijnbedrag": CFG["termijnbedrag_per_maand"],
+        "termijnbedrag": tarief(date(jaar, maand, 1))["termijn"],
+        "tarief": tarief(date(jaar, maand, 1)),
         "dagen_met_data": dagen_met_data,
         "dagen_geschat": dagen_geschat,
         "dagen": dagen,
@@ -414,6 +483,7 @@ def maandoverzicht(data):
 
 
 def samenvatting(maand_param=None):
+    laad_perioden()
     data = laad_standen()
     vandaag = date.today()
     gisteren = vandaag - timedelta(days=1)
@@ -433,15 +503,17 @@ def samenvatting(maand_param=None):
         t0 = ts(gisteren, u)
         uren.append({"uur": u, **periode(data, t0, t0 + 3600)})
     gis = {"datum": gisteren.isoformat(), **periode(data, ts(gisteren), ts(vandaag))}
-    gis["kosten"] = None if gis["stroom"] is None else round(
-        stroom_kosten(gis["stroom"], gis["terug"]) + (gis["gas"] or 0) * CFG["gas_prijs_per_m3"], 2)
+    gis["kosten_stroom"] = None if gis["stroom"] is None else round(stroom_kosten(gis["stroom"], gis["terug"], gisteren), 2)
+    gis["kosten_gas"] = None if gis["gas"] is None else round(gas_kosten(gis["gas"], gisteren), 2)
+    gis["kosten"] = None if gis["stroom"] is None else round((gis["kosten_stroom"] or 0) + (gis["kosten_gas"] or 0), 2)
 
     return {
         "demo": DEMO,
         "heeft_gas": bool(data[3][0]),
         "eerste_meting": datetime.fromtimestamp(eerste).isoformat() if eerste else None,
         "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste else None,
-        "tarieven": {k: CFG[k] for k in ("stroom_prijs_per_kwh", "gas_prijs_per_m3", "vaste_kosten_per_maand", "salderen")},
+        "tarieven": {k: CFG[k] for k in ("stroom_prijs_per_kwh", "gas_prijs_per_m3", "vaste_kosten_per_maand", "termijnbedrag_per_maand", "salderen")},
+        "perioden": [{"vanaf": v.isoformat(), **t} for v, t in PERIODEN],
         "gisteren": gis,
         "uren": uren,
         "maand": maand_data(data, jaar, maand),
@@ -530,6 +602,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("vul een stroom- of gasstand in")
                 opslaan(ts(dag), stroom, None, gas, bron="handmatig")
                 self.json({"ok": True})
+            elif url.path == "/api/tarief":
+                d = json.loads(body)
+                tarief_opslaan(d["vanaf"], d["stroom"], d["gas"], d["vast"], d["termijn"])
+                self.json({"ok": True})
             elif url.path == "/api/bijwerken":
                 self.json({"ok": True, **bijwerken()})
             elif url.path == "/api/import":
@@ -549,6 +625,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/meterstand" and "ts" in q:
             with db_lock:
                 db.execute("DELETE FROM standen WHERE ts = ? AND bron = 'handmatig'", (int(q["ts"][0]),))
+                db.commit()
+            self.json({"ok": True})
+        elif url.path == "/api/tarief" and "vanaf" in q:
+            with db_lock:
+                db.execute("DELETE FROM tarieven WHERE vanaf = ?", (q["vanaf"][0],))
                 db.commit()
             self.json({"ok": True})
         elif url.path == "/api/csv":

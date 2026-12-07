@@ -115,6 +115,24 @@
     <details><summary>Tabel</summary><div id="tabel-maanden"></div></details>
   </div>
 
+  <h2>Tarieven</h2>
+  <div class="card">
+    <h3>Tariefperiodes</h3>
+    <div class="sub">Elke periode geldt vanaf de datum tot de volgende periode. Vóór de eerste periode gelden de tarieven uit config.json.
+      Vaste kosten = vastrecht + netbeheer − vermindering energiebelasting, per maand (stroom en gas samen). Ze worden per dag berekend (× 12 / 365).
+      Je kunt ook een CSV met periodes inlezen (kolommen: vanaf, stroom, gas, vast, termijn).</div>
+    <div id="lijst-tarieven"></div>
+    <form id="form-tarief">
+      <label class="veld">Vanaf<input type="date" name="vanaf" required></label>
+      <label class="veld">Stroom (€/kWh)<input type="number" step="0.00001" name="stroom" required style="width:120px"></label>
+      <label class="veld">Gas (€/m³)<input type="number" step="0.00001" name="gas" required style="width:120px"></label>
+      <label class="veld">Vaste kosten (€/maand)<input type="number" step="0.0001" name="vast" required style="width:120px"></label>
+      <label class="veld">Termijn (€/maand)<input type="number" step="0.01" name="termijn" required style="width:120px"></label>
+      <button class="primair" type="submit">Toevoegen</button>
+    </form>
+    <div class="melding" id="melding-tarief"></div>
+  </div>
+
   <h2>Oudere gegevens toevoegen</h2>
   <div class="grid2">
     <div class="card">
@@ -203,10 +221,11 @@ function staaf(svg, x, w, yTop, yBodem, kleur, rond, dekking) {
 
 // Staafgrafiek. data = [{label, waarden: [..], tip, geschat, klik}], kleuren = per waarde (gestapeld)
 function bars(container, data, kleuren, opt = {}) {
-  const W = opt.breed ? 1040 : 520, H = opt.hoog || 200, L = opt.breed ? 50 : 40, R = opt.ref ? 110 : 8, T = 10, B = 24;
+  const refs = opt.refs || null;
+  const W = opt.breed ? 1040 : 520, H = opt.hoog || 200, L = opt.breed ? 50 : 40, R = refs ? 110 : 8, T = 10, B = 24;
   const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
   const totaal = d => d.waarden.reduce((s, v) => s + (v || 0), 0);
-  const a = as(Math.max(opt.ref || 0, ...data.map(totaal)) * (opt.ref ? 1.05 : 1)), max = a.max;
+  const a = as(Math.max(...(refs || [0]), ...data.map(totaal)) * (refs ? 1.05 : 1)), max = a.max;
   const y = v => T + (H - T - B) * (1 - v / max);
   for (let i = 0; i <= a.n; i++) {
     const v = a.stap * i, yy = y(v);
@@ -233,9 +252,13 @@ function bars(container, data, kleuren, opt = {}) {
     if (d.klik) hit.addEventListener("click", () => { verbergTip(); d.klik(); });
   });
   el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
-  if (opt.ref) {
-    el("line", {x1: L, x2: W - R, y1: y(opt.ref), y2: y(opt.ref), stroke: "var(--termijn)", "stroke-width": 1.5, "stroke-dasharray": "5 4"}, svg);
-    el("text", {x: W - R + 8, y: y(opt.ref) + 4, style: "fill:var(--text)"}, svg).textContent = "Termijn " + eur(opt.ref);
+  if (refs && refs.length) {
+    // termijnbedrag per maand als trapjeslijn
+    let d = "";
+    refs.forEach((v, i) => { d += `${i ? "L" : "M"}${L + i * bw},${y(v)} L${L + (i + 1) * bw},${y(v)} `; });
+    el("path", {d, fill: "none", stroke: "var(--termijn)", "stroke-width": 1.5, "stroke-dasharray": "5 4"}, svg);
+    const laatsteRef = refs[refs.length - 1];
+    el("text", {x: W - R + 8, y: y(laatsteRef) + 4, style: "fill:var(--text)"}, svg).textContent = "Termijn " + eur(laatsteRef);
   }
   container.replaceChildren(svg);
 }
@@ -318,8 +341,8 @@ async function laad() {
 
   // --- gisteren
   const gisGeschat = g.geschat ? "geschat" : "";
-  let tg = tile("Stroom", num(g.stroom) + " kWh", [eur(g.stroom == null ? null : g.stroom * t.stroom_prijs_per_kwh), gisGeschat].filter(Boolean).join(" · "), "var(--stroom)");
-  if (s.heeft_gas) tg += tile("Gas", num(g.gas, 2) + " m³", [eur(g.gas == null ? null : g.gas * t.gas_prijs_per_m3), gisGeschat].filter(Boolean).join(" · "), "var(--gas)");
+  let tg = tile("Stroom", num(g.stroom) + " kWh", [eur(g.kosten_stroom), gisGeschat].filter(Boolean).join(" · "), "var(--stroom)");
+  if (s.heeft_gas) tg += tile("Gas", num(g.gas, 2) + " m³", [eur(g.kosten_gas), gisGeschat].filter(Boolean).join(" · "), "var(--gas)");
   tg += tile("Kosten gisteren", eur(g.kosten), "zonder vaste kosten");
   $("tiles-gisteren").innerHTML = tg;
   const uurTip = (u, v, e, d) => `${uurLabel(u.uur)}:00 – ${uurLabel(u.uur + 1)}:00${u.geschat ? " · geschat" : ""}<br><b>${num(v, d)} ${e}</b>`;
@@ -372,14 +395,23 @@ async function laad() {
       klik: () => { gekozenMaand = maandKey(x.jaar, x.maand_nr); laad(); $("titel-maand").scrollIntoView({behavior: "smooth"}); },
       tip: `<b>${naam}</b>${x.lopend ? " (tot nu)" : (!x.compleet ? ` (${x.dagen_met_data} dagen bekend)` : "")}<br>`
         + `Stroom: ${eur(x.kosten_stroom)} (${num(x.stroom, 0)} kWh)<br>` + (s.heeft_gas ? `Gas: ${eur(x.kosten_gas)} (${num(x.gas, 0)} m³)<br>` : "")
-        + `Vaste kosten: ${eur(x.kosten_vast)}<br>Totaal: <b>${eur(x.tot_nu)}</b>` + (x.lopend ? `<br>Verwacht: ${eur(x.verwachting)}` : ""),
+        + `Vaste kosten: ${eur(x.kosten_vast)}<br>Totaal: <b>${eur(x.tot_nu)}</b><br>Termijnbedrag: ${eur(x.termijnbedrag)}` + (x.lopend ? `<br>Verwacht: ${eur(x.verwachting)}` : ""),
     };
-  }), ["var(--stroom)", "var(--gas)", "var(--vast)"], {breed: true, hoog: 240, ref: m.termijnbedrag, euro: true});
+  }), ["var(--stroom)", "var(--gas)", "var(--vast)"], {breed: true, hoog: 240, refs: s.maanden.map(x => x.termijnbedrag), euro: true});
   $("tabel-maanden").innerHTML = `<table><tr><th>Maand</th><th>Stroom kWh</th>${s.heeft_gas ? "<th>Gas m³</th>" : ""}<th>Kosten</th><th>t.o.v. termijn</th></tr>`
     + s.maanden.map(x => {
       const v = (x.compleet ? x.tot_nu : x.verwachting) - x.termijnbedrag;
       return `<tr><td>${MAANDEN[x.maand_nr - 1]} ${x.jaar}${x.lopend ? " (tot nu)" : (!x.compleet ? " (deels)" : "")}</td><td>${num(x.stroom, 0)}</td>${s.heeft_gas ? `<td>${num(x.gas, 0)}</td>` : ""}<td>${eur(x.tot_nu)}</td><td class="${v > 0 ? "bad" : "good"}">${v > 0 ? "+" : "−"}${eur(Math.abs(v))}</td></tr>`;
     }).join("") + "</table>";
+
+  // --- tarieven
+  const nl = v => new Date(v).toLocaleDateString("nl-NL", {day: "numeric", month: "long", year: "numeric"});
+  $("lijst-tarieven").innerHTML = `<table><tr><th>Vanaf</th><th>Stroom €/kWh</th><th>Gas €/m³</th><th>Vaste kosten €/mnd</th><th>Termijn €/mnd</th><th></th></tr>`
+    + s.perioden.map(p => `<tr><td>${nl(p.vanaf)}</td><td>${num(p.stroom, 5)}</td><td>${num(p.gas, 5)}</td><td>${num(p.vast, 2)}</td><td>${num(p.termijn, 2)}</td><td><button data-vanaf="${p.vanaf}" class="weg-tarief">Verwijder</button></td></tr>`).join("")
+    + `<tr class="sub"><td>${s.perioden.length ? "geen periode" : "altijd"} (config.json)</td><td>${num(t.stroom_prijs_per_kwh, 5)}</td><td>${num(t.gas_prijs_per_m3, 5)}</td><td>${num(t.vaste_kosten_per_maand, 2)}</td><td>${num(t.termijnbedrag_per_maand, 2)}</td><td></td></tr></table>`;
+  document.querySelectorAll("button.weg-tarief").forEach(b => b.onclick = async () => {
+    await fetch("/api/tarief?vanaf=" + b.dataset.vanaf, {method: "DELETE"}); laad();
+  });
 
   // --- handmatige standen
   $("lijst-standen").innerHTML = s.handmatig.length
@@ -397,7 +429,7 @@ async function laad() {
   const rijen = m.dagen.filter(d => d.cumulatief != null).map(d =>
     `<tr><td>${d.dag} ${mn}${d.geschat ? " (geschat)" : ""}</td><td>${num(d.stroom, 2)}</td>${s.heeft_gas ? `<td>${num(d.gas, 2)}</td>` : ""}<td>${eur(d.kosten)}</td><td>${eur(d.cumulatief)}</td></tr>`).join("");
   $("tabel").innerHTML =
-    `<p>Tarieven (uit config.json): stroom ${eur(t.stroom_prijs_per_kwh)}/kWh${s.heeft_gas ? `, gas ${eur(t.gas_prijs_per_m3)}/m³` : ""}, vaste kosten ${eur(t.vaste_kosten_per_maand)}/maand. Oudere maanden worden ook met deze tarieven berekend.</p>
+    `<p>Tarieven op 1 ${mn}: stroom € ${num(m.tarief.stroom, 5)}/kWh${s.heeft_gas ? `, gas € ${num(m.tarief.gas, 5)}/m³` : ""}, vaste kosten ${eur(m.tarief.vast)}/maand, termijn ${eur(m.tarief.termijn)}.</p>
      <table><tr><th>Dag</th><th>Stroom kWh</th>${s.heeft_gas ? "<th>Gas m³</th>" : ""}<th>Kosten</th><th>Opgeteld</th></tr>${rijen}</table>`;
 }
 
@@ -424,6 +456,13 @@ $("form-stand").onsubmit = async ev => {
   if (r.ok) { ev.target.stroom.value = ""; ev.target.gas.value = ""; laad(); }
 };
 
+$("form-tarief").onsubmit = async ev => {
+  ev.preventDefault();
+  const r = await (await fetch("/api/tarief", {method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(ev.target)))})).json();
+  $("melding-tarief").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
+  if (r.ok) { ev.target.reset(); laad(); }
+};
+
 $("form-csv").onsubmit = async ev => {
   ev.preventDefault();
   const bestanden = $("csv-bestand").files;
@@ -439,7 +478,8 @@ $("form-csv").onsubmit = async ev => {
       let r;
       try { r = JSON.parse(tekst); } catch (e) { r = {ok: false, fout: `onverwacht antwoord van de server (${antwoord.status}): ${tekst.slice(0, 120)}`}; }
       regels.push(r.ok
-        ? `<span class="good">${b.name}: ${r.aantal} standen ingelezen (${r.van} t/m ${r.tot}).</span>`
+        ? (r.tarieven ? `<span class="good">${b.name}: ${r.aantal} tariefperiodes ingelezen.</span>`
+                    : `<span class="good">${b.name}: ${r.aantal} standen ingelezen (${r.van} t/m ${r.tot}).</span>`)
           + (r.overgeslagen ? `<br><span class="sub">${r.overgeslagen} regels overgeslagen, bijv.: ${r.eerste_fout}</span>` : "")
           + Object.entries(r.soort || {}).map(([k, v]) => `<br><span class="sub">${k}: ${v}</span>`).join("")
         : `<span class="bad">${b.name}: ${r.fout}</span>`);
