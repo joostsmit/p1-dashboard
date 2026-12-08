@@ -1191,17 +1191,23 @@ def weer():
                 r = g["results"][0]
                 _WEER["plaats"] = (r["latitude"], r["longitude"], r["name"])
             lat, lon, naam = _WEER["plaats"]
-        d = haal_json(
-            f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-            "&current=temperature_2m,weather_code,wind_speed_10m"
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max"
-            "&timezone=Europe%2FAmsterdam&forecast_days=7")
+        url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+               "&current=temperature_2m,weather_code,wind_speed_10m"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"
+               "&timezone=Europe%2FAmsterdam&forecast_days=7")
+        # KNMI-model (HARMONIE) voor de eerste 2,5 dag, daarna vult Open-Meteo aan met ECMWF.
+        # Lukt dat niet, dan het standaardmodel van Open-Meteo.
+        try:
+            d, bron = haal_json(url + "&models=knmi_seamless"), "KNMI"
+        except Exception as e:
+            print(f"KNMI-weer niet op te halen ({e}), standaardmodel gebruikt", flush=True)
+            d, bron = haal_json(url), "Open-Meteo"
         dag = d["daily"]
-        w = {"plaats": naam,
+        w = {"plaats": naam, "bron": bron,
              "nu": {"temp": d["current"]["temperature_2m"], "code": d["current"]["weather_code"], "wind": d["current"]["wind_speed_10m"]},
              "dagen": [{"datum": dag["time"][i], "code": dag["weather_code"][i], "max": dag["temperature_2m_max"][i],
                         "min": dag["temperature_2m_min"][i], "regen_mm": dag["precipitation_sum"][i],
-                        "regen_kans": dag["precipitation_probability_max"][i], "wind": dag["wind_speed_10m_max"][i]}
+                        "wind": dag["wind_speed_10m_max"][i]}
                        for i in range(len(dag["time"]))]}
         _WEER.update(moment=time.time(), waarde=w)
         return w
@@ -1229,10 +1235,10 @@ def demo_weer():
     random.seed(date.today().toordinal())
     vandaag = date.today()
     codes = [0, 2, 3, 61, 63, 45, 80, 71]
-    return {"plaats": "Voorbeeld", "demo": True, "nu": {"temp": 6.4, "code": 3, "wind": 14},
+    return {"plaats": "Voorbeeld", "demo": True, "bron": "KNMI", "nu": {"temp": 6.4, "code": 3, "wind": 14},
             "dagen": [{"datum": (vandaag + timedelta(days=i)).isoformat(), "code": random.choice(codes),
                        "max": round(random.uniform(4, 10), 1), "min": round(random.uniform(-2, 4), 1),
-                       "regen_mm": round(random.choice([0, 0, 0.4, 2.1, 6.3]), 1), "regen_kans": random.choice([5, 20, 60, 85]),
+                       "regen_mm": round(random.choice([0, 0, 0.4, 2.1, 6.3]), 1),
                        "wind": random.randint(8, 40)} for i in range(7)]}
 
 

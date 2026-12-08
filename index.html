@@ -76,8 +76,10 @@ async function laadEnergie() {
   };
 }
 
+const graden = v => v == null ? "–" : String(Math.round(v) || 0);  // geen "-0"
 // WMO-weercodes -> [omschrijving, icoon]
 function weerType(c) {
+  if (c == null) return ["Onbekend", "·"];
   if (c === 0) return ["Zonnig", "☀️"];
   if (c <= 2) return ["Half bewolkt", "⛅"];
   if (c === 3) return ["Bewolkt", "☁️"];
@@ -101,13 +103,14 @@ async function laadWeer() {
     const naam = new Date(d.datum + "T12:00").toLocaleDateString("nl-NL", {weekday: "short"});
     const [t, ic] = weerType(d.code);
     return `<div class="weerdag${i === 0 ? " vandaag" : ""}" title="${i === 0 ? "Vandaag: " : ""}${t}"><div class="tegel-sub">${naam}</div><div class="weericoon">${ic}</div>
-      <b>${num(d.max)}°</b><span class="tegel-sub">${num(d.min)}°</span>
-      <div class="regen">${d.regen_mm >= 0.1 ? num(d.regen_mm, 1) + " mm" : "&nbsp;"}</div></div>`;
+      <b>${graden(d.max)}°</b><span class="tegel-sub">${graden(d.min)}°</span>
+      <div class="regen">${d.regen_mm != null && d.regen_mm >= 0.1 ? num(d.regen_mm, 1) + " mm" : "&nbsp;"}</div></div>`;
   }).join("");
   return {
     rechts: veilig(w.plaats) + (w.demo ? " (demo)" : ""),
     html: `<div class="status-groot"><span style="font-size:30px">${icoon}</span>${num(w.nu.temp, 1)} °C <span class="tegel-sub" style="font-weight:400">${tekst} · wind ${num(w.nu.wind)} km/u</span></div>
-      <div class="weerweek">${dagen}</div>${w.oud ? `<div class="tegel-sub">Kon niet verversen, dit is het vorige weerbericht.</div>` : ""}`,
+      <div class="weerweek">${dagen}</div>
+      <div class="tegel-sub" style="font-size:11px;margin-top:8px" title="${w.bron === "KNMI" ? "KNMI HARMONIE voor de eerste 2,5 dag, daarna ECMWF, via Open-Meteo" : ""}">Bron: ${veilig(w.bron || "Open-Meteo")}</div>${w.oud ? `<div class="tegel-sub">Kon niet verversen, dit is het vorige weerbericht.</div>` : ""}`,
   };
 }
 
