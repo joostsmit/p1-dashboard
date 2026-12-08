@@ -51,6 +51,7 @@ function sparkline(waarden, kleur, soort = "staaf") {
 // ---------------------------------------------------------------- tegels
 // Een nieuwe tegel toevoegen = een regel in deze lijst + een functie die de inhoud maakt.
 const TEGELS = [
+  {id: "weer", titel: "Weer", laad: laadWeer, elke: 30 * 60, breed: true},
   {id: "energie", link: "/energie", titel: "Energie", meer: "Volledig overzicht", laad: laadEnergie, elke: 60},
   {id: "pi", link: "/pi", titel: "Raspberry Pi", meer: "Details", laad: laadPi, elke: 60},
 ];
@@ -74,6 +75,50 @@ async function laadEnergie() {
   };
 }
 
+// WMO-weercodes -> [omschrijving, icoon]
+function weerType(c) {
+  if (c === 0) return ["Zonnig", "☀️"];
+  if (c <= 2) return ["Half bewolkt", "⛅"];
+  if (c === 3) return ["Bewolkt", "☁️"];
+  if (c <= 48) return ["Mist", "🌫️"];
+  if (c <= 57) return ["Motregen", "🌦️"];
+  if (c <= 67) return ["Regen", "🌧️"];
+  if (c <= 77) return ["Sneeuw", "🌨️"];
+  if (c <= 82) return ["Buien", "🌦️"];
+  if (c <= 86) return ["Sneeuwbuien", "🌨️"];
+  return ["Onweer", "⛈️"];
+}
+
+async function laadWeer() {
+  const w = await fetch("/api/weer").then(x => x.json());
+  if (w.geen_plaats) return {html: `<div class="tegel-sub" style="margin-top:10px">Voor welke plaats wil je het weer zien?</div>
+    <form onsubmit="return slaPlaatsOp(event)"><input name="plaats" placeholder="Bijvoorbeeld Utrecht" required>
+    <button class="primair" type="submit">Opslaan</button></form><div class="melding" id="melding-plaats"></div>`};
+  if (w.fout) throw new Error(w.fout);
+  const [tekst, icoon] = weerType(w.nu.code);
+  const dagen = w.dagen.map((d, i) => {
+    const naam = new Date(d.datum + "T12:00").toLocaleDateString("nl-NL", {weekday: "short"});
+    const [t, ic] = weerType(d.code);
+    return `<div class="weerdag${i === 0 ? " vandaag" : ""}" title="${i === 0 ? "Vandaag: " : ""}${t}"><div class="tegel-sub">${naam}</div><div class="weericoon">${ic}</div>
+      <b>${num(d.max)}°</b><span class="tegel-sub">${num(d.min)}°</span>
+      <div class="regen">${d.regen_mm >= 0.1 ? num(d.regen_mm, 1) + " mm" : "&nbsp;"}</div></div>`;
+  }).join("");
+  return {
+    rechts: veilig(w.plaats) + (w.demo ? " (demo)" : ""),
+    html: `<div class="status-groot"><span style="font-size:30px">${icoon}</span>${num(w.nu.temp, 1)} °C <span class="tegel-sub" style="font-weight:400">${tekst} · wind ${num(w.nu.wind)} km/u</span></div>
+      <div class="weerweek">${dagen}</div>${w.oud ? `<div class="tegel-sub">Kon niet verversen, dit is het vorige weerbericht.</div>` : ""}`,
+  };
+}
+
+async function slaPlaatsOp(ev) {
+  ev.preventDefault();
+  $("melding-plaats").textContent = "Zoeken...";
+  const r = await fetch("/api/woonplaats", {method: "POST", body: JSON.stringify({woonplaats: ev.target.plaats.value})}).then(x => x.json());
+  if (r.fout) { $("melding-plaats").innerHTML = `<span class="bad">${veilig(r.fout)}</span>`; return false; }
+  bouwTegels();
+  return false;
+}
+
 async function laadPi() {
   const g = await fetch("/api/gezondheid").then(x => x.json());
   const c = g.controles, k = g.kort || {};
@@ -94,13 +139,17 @@ async function laadPi() {
   };
 }
 
+let timers = [];
 function bouwTegels() {
-  $("tegels").innerHTML = TEGELS.map(t => `
-    <a class="tegel" href="${t.link}" id="tegel-${t.id}">
+  timers.forEach(clearInterval); timers = [];
+  $("tegels").innerHTML = TEGELS.map(t => {
+    const tag = t.link ? "a" : "div";
+    return `<${tag} class="tegel${t.breed ? " breed" : ""}" ${t.link ? `href="${t.link}"` : ""} id="tegel-${t.id}">
       <div class="tegel-kop"><b>${t.titel}</b><span class="rechts"></span></div>
       <div class="inhoud"><div class="tegel-sub" style="margin-top:12px">Laden...</div></div>
-      <div class="tegel-meer">${t.meer} ›</div>
-    </a>`).join("");
+      ${t.meer ? `<div class="tegel-meer">${t.meer} ›</div>` : ""}
+    </${tag}>`;
+  }).join("");
   for (const t of TEGELS) {
     const vul = async () => {
       const tegel = $("tegel-" + t.id);
@@ -113,7 +162,7 @@ function bouwTegels() {
       }
     };
     vul();
-    if (t.elke) setInterval(vul, t.elke * 1000);
+    if (t.elke) timers.push(setInterval(vul, t.elke * 1000));
   }
 }
 

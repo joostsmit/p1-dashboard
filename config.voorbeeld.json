@@ -2,6 +2,7 @@
   "meter_ip": "192.168.1.50",
   "poort": 8080,
   "meet_interval_seconden": 300,
+  "woonplaats": "",
 
   "stroom_prijs_per_kwh": 0.27,
   "gas_prijs_per_m3": 1.35,

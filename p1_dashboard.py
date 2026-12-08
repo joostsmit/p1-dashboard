@@ -1160,6 +1160,82 @@ def live():
         return {"fout": str(e)}
 
 
+# ---------------------------------------------------------------- weer (Open-Meteo, gratis, geen account nodig)
+_WEER = {"moment": 0, "waarde": None, "plaats": None}
+
+
+def haal_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "thuis-dashboard"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
+def weer():
+    """Weer van nu en de komende 7 dagen voor de woonplaats uit config.json (elk half uur opnieuw opgehaald)."""
+    plaats = (CFG.get("woonplaats") or "").strip()
+    if DEMO and not plaats:
+        return demo_weer()
+    if not plaats and CFG.get("latitude") is None:
+        return {"geen_plaats": True}
+    if _WEER["waarde"] and time.time() - _WEER["moment"] < 1800:
+        return _WEER["waarde"]
+    try:
+        if CFG.get("latitude") is not None:
+            lat, lon, naam = CFG["latitude"], CFG["longitude"], plaats or "Thuis"
+        else:
+            if not _WEER["plaats"]:
+                from urllib.parse import quote
+                g = haal_json(f"https://geocoding-api.open-meteo.com/v1/search?name={quote(plaats)}&count=1&language=nl")
+                if not g.get("results"):
+                    return {"fout": f"Woonplaats '{plaats}' niet gevonden. Controleer de spelling in config.json."}
+                r = g["results"][0]
+                _WEER["plaats"] = (r["latitude"], r["longitude"], r["name"])
+            lat, lon, naam = _WEER["plaats"]
+        d = haal_json(
+            f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+            "&current=temperature_2m,weather_code,wind_speed_10m"
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max"
+            "&timezone=Europe%2FAmsterdam&forecast_days=7")
+        dag = d["daily"]
+        w = {"plaats": naam,
+             "nu": {"temp": d["current"]["temperature_2m"], "code": d["current"]["weather_code"], "wind": d["current"]["wind_speed_10m"]},
+             "dagen": [{"datum": dag["time"][i], "code": dag["weather_code"][i], "max": dag["temperature_2m_max"][i],
+                        "min": dag["temperature_2m_min"][i], "regen_mm": dag["precipitation_sum"][i],
+                        "regen_kans": dag["precipitation_probability_max"][i], "wind": dag["wind_speed_10m_max"][i]}
+                       for i in range(len(dag["time"]))]}
+        _WEER.update(moment=time.time(), waarde=w)
+        return w
+    except Exception as e:
+        if _WEER["waarde"]:
+            return {**_WEER["waarde"], "oud": True}  # liever het vorige weerbericht dan niets
+        return {"fout": f"Weer niet op te halen: {e}"}
+
+
+def zet_woonplaats(plaats):
+    """Woonplaats opslaan in config.json (vanaf de homepage), zonder herstart."""
+    CFG["woonplaats"] = plaats.strip()
+    CFG.pop("latitude", None), CFG.pop("longitude", None)
+    with open(CONFIG_PAD, encoding="utf-8") as f:
+        bestand = json.load(f)
+    bestand["woonplaats"] = CFG["woonplaats"]
+    with open(CONFIG_PAD + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(bestand, f, indent=2, ensure_ascii=False)
+    os.replace(CONFIG_PAD + ".tmp", CONFIG_PAD)
+    _WEER.update(moment=0, waarde=None, plaats=None)
+    return weer()
+
+
+def demo_weer():
+    random.seed(date.today().toordinal())
+    vandaag = date.today()
+    codes = [0, 2, 3, 61, 63, 45, 80, 71]
+    return {"plaats": "Voorbeeld", "demo": True, "nu": {"temp": 6.4, "code": 3, "wind": 14},
+            "dagen": [{"datum": (vandaag + timedelta(days=i)).isoformat(), "code": random.choice(codes),
+                       "max": round(random.uniform(4, 10), 1), "min": round(random.uniform(-2, 4), 1),
+                       "regen_mm": round(random.choice([0, 0, 0.4, 2.1, 6.3]), 1), "regen_kans": random.choice([5, 20, 60, 85]),
+                       "wind": random.randint(8, 40)} for i in range(7)]}
+
+
 # ---------------------------------------------------------------- webserver
 HTML = "text/html; charset=utf-8"
 PAGINAS = {  # adres -> (bestand, soort)
@@ -1204,6 +1280,8 @@ class Handler(BaseHTTPRequestHandler):
             naam, type_ = PAGINAS[url.path]
             with open(os.path.join(MAP, naam), "rb") as f:
                 self.stuur(200, type_, f.read())
+        elif url.path == "/api/weer":
+            self.json(weer())
         elif url.path == "/api/maand":
             self.json(deze_maand())
         elif url.path == "/api/samenvatting":
@@ -1239,6 +1317,9 @@ class Handler(BaseHTTPRequestHandler):
                 d = json.loads(body)
                 tarief_opslaan(d["vanaf"], d["stroom"], d["gas"], d["vast"], d["termijn"], d.get("afronden", "nee"))
                 self.json({"ok": True})
+            elif url.path == "/api/woonplaats":
+                w = zet_woonplaats(json.loads(body)["woonplaats"])
+                self.json({"ok": "fout" not in w, **w})
             elif url.path == "/api/bijwerken":
                 self.json({"ok": True, **bijwerken()})
             elif url.path == "/api/import":

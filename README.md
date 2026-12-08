@@ -43,6 +43,7 @@ Doe het voor stroom én gas, bij voorkeur per kwartier.
 | Instelling | Wat |
 |---|---|
 | `meter_ip` | IP-adres van de P1 meter |
+| `woonplaats` | Plaats voor de weertegel (kun je ook op de homepage invullen). Weer komt van Open-Meteo, gratis en zonder account |
 | `stroom_prijs_per_kwh` | Prijs per kWh inclusief energiebelasting en btw |
 | `gas_prijs_per_m3` | Prijs per m³ inclusief belasting en btw |
 | `teruglever_vergoeding_per_kwh` | Alleen gebruikt als `salderen` op `false` staat |
