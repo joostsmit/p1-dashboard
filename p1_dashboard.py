@@ -844,6 +844,19 @@ def samenvatting(maand_param=None):
     }
 
 
+def deze_maand():
+    """Kort overzicht van de lopende maand voor de homepage (lichter dan de hele samenvatting)."""
+    laad_perioden()
+    data = laad_standen()
+    vandaag = date.today()
+    m = maand_data(data, vandaag.year, vandaag.month)
+    m["dagen"] = [{"dag": r["dag"], "kosten": r["kosten"]} for r in m["dagen"]]
+    with db_lock:
+        laatste = db.execute("SELECT MAX(ts) FROM standen WHERE bron = 'meter' AND ts >= ?", (VROEGSTE_TS,)).fetchone()[0]
+    return {"demo": DEMO, "heeft_gas": bool(data[3][0]), "maand": m,
+            "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste is not None else None}
+
+
 # ---------------------------------------------------------------- gezondheid van de Pi
 START_TIJD = time.time()
 METER = {"laatst_ok": None, "wifi": None, "fout": None, "fout_sinds": None}
@@ -909,22 +922,6 @@ def kernel_fouten():
     return waarde
 
 
-def ventilator():
-    """Toerental (Pi 5 actieve koeler, pwm-fan) of aan/uit-stand (gpio-fan); None = niet uit te lezen."""
-    for pad in sorted(glob.glob("/sys/class/hwmon/hwmon*/fan1_input")):
-        try:
-            return {"rpm": int(lees_bestand(pad))}
-        except (TypeError, ValueError):
-            pass
-    for map_ in sorted(glob.glob("/sys/class/thermal/cooling_device*")):
-        if lees_bestand(map_ + "/type") in ("gpio-fan", "pwm-fan"):
-            try:
-                return {"stand": int(lees_bestand(map_ + "/cur_state")), "max": int(lees_bestand(map_ + "/max_state"))}
-            except (TypeError, ValueError):
-                pass
-    return None
-
-
 def alleen_lezen():
     for regel in (lees_bestand("/proc/mounts") or "").splitlines():
         delen = regel.split()
@@ -964,8 +961,43 @@ def duur(sec):
     return f"{m} min"
 
 
+UPDATES = {"moment": 0, "waarde": None}
+
+
+def zoek_updates():
+    """Welke systeem-updates klaarstaan (apt, zonder iets te installeren) en of het dashboard zelf een nieuwe versie heeft.
+    De pakketlijst wordt door Raspberry Pi OS zelf elke dag ververst (apt-daily); wij lezen alleen."""
+    w = {"aantal": None, "beveiliging": 0, "pakketten": [], "herstart_nodig": os.path.exists("/var/run/reboot-required"),
+         "lijst_datum": None, "dashboard": None}
+    try:
+        r = subprocess.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade"],
+                           capture_output=True, text=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
+        if r.returncode == 0:
+            regels = [l for l in r.stdout.splitlines() if l.startswith("Inst ")]
+            w["aantal"] = len(regels)
+            w["beveiliging"] = sum("-security" in l for l in regels)
+            w["pakketten"] = [l.split()[1] for l in regels]
+        lijsten = glob.glob("/var/lib/apt/lists/*_Packages") + glob.glob("/var/lib/apt/lists/*_InRelease")
+        if lijsten:
+            w["lijst_datum"] = max(os.path.getmtime(f) for f in lijsten)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if os.path.isdir(os.path.join(MAP, ".git")):
+        try:
+            git("fetch", "-q", "origin", "main")
+            w["dashboard"] = len(git("log", "--format=%h", "HEAD..origin/main").split())
+        except Exception:
+            pass
+    UPDATES.update(moment=time.time(), waarde=w)
+
+
 def gezondheid_lus():
     while True:
+        if time.time() - UPDATES["moment"] > 6 * 3600:  # elke 6 uur kijken of er updates zijn
+            try:
+                zoek_updates()
+            except Exception as e:
+                print(f"Updates zoeken mislukt: {e}", flush=True)
         HISTORIE.append((int(time.time()), cpu_temp(), belasting()[0]))
         del HISTORIE[:-288]
         time.sleep(300)
@@ -984,20 +1016,6 @@ def gezondheid():
              "fout" if temp >= 80 else "let_op" if temp >= 70 else "ok")
 
     model = (lees_bestand("/proc/device-tree/model") or "").replace("\x00", "")
-    if "Raspberry" in model:
-        v = ventilator()
-        if v is None:
-            voeg("Ventilator", "Niet uitleesbaar", "zit hij op de 5V-pinnen, dan draait hij altijd", "onbekend")
-        elif "rpm" in v:
-            if v["rpm"] > 0:
-                voeg("Ventilator", f"{v['rpm']} toeren/min", "draait", "ok")
-            elif temp is not None and temp >= 65:
-                voeg("Ventilator", "Staat stil", "terwijl de Pi warm is: kapot of geblokkeerd?", "let_op")
-            else:
-                voeg("Ventilator", "Staat uit", "gaat vanzelf aan als de Pi warm wordt", "ok")
-        else:
-            voeg("Ventilator", "Aan" if v["stand"] else "Uit",
-                 "draait" if v["stand"] else "gaat vanzelf aan als de Pi warm wordt", "ok")
 
     t = throttled()
     if t is not None:
@@ -1068,6 +1086,24 @@ def gezondheid():
             voeg("P1-meter", "Bereikbaar" if status == "ok" else "Niet bereikbaar",
                  f"laatste meting {duur(geleden)} geleden{wifi}", status)
 
+    u = UPDATES["waarde"]
+    if u is None:
+        voeg("Systeem-updates", "Wordt gecontroleerd", "even geduld", "onbekend")
+    elif u["aantal"] is None:
+        voeg("Systeem-updates", "Onbekend", "apt kan niet uitgelezen worden", "onbekend")
+    else:
+        bijgewerkt = f"lijst van {datetime.fromtimestamp(u['lijst_datum']):%d-%m %H:%M}" if u["lijst_datum"] else ""
+        if u["aantal"] == 0:
+            voeg("Systeem-updates", "Alles bijgewerkt", bijgewerkt, "ok")
+        else:
+            extra = (f"waarvan {u['beveiliging']} beveiliging · " if u["beveiliging"] else "") + \
+                    "installeren: sudo apt full-upgrade" + (f" · {bijgewerkt}" if bijgewerkt else "")
+            voeg("Systeem-updates", f"{u['aantal']} beschikbaar", extra, "let_op" if u["beveiliging"] else "ok")
+    if u and u["herstart_nodig"]:
+        voeg("Herstart", "Nodig", "na een update: sudo reboot", "let_op")
+    if u and u["dashboard"]:
+        voeg("Dashboard", "Nieuwe versie", "klik onderaan op Bijwerken", "let_op")
+
     signaal = wifi_pi()
     if signaal is not None:
         voeg("Wifi van de Pi", f"{signaal} dBm", "zwak" if signaal < -75 else "redelijk" if signaal < -65 else "goed",
@@ -1075,8 +1111,16 @@ def gezondheid():
 
     os_naam = next((r.split("=", 1)[1].strip('"') for r in (lees_bestand("/etc/os-release") or "").splitlines()
                     if r.startswith("PRETTY_NAME=")), "")
+    # losse getallen voor de kleine tegel op de homepage
+    kort = {"temperatuur": temp, "processor": nu,
+            "updates": None if not u or u["aantal"] is None else u["aantal"],
+            "geheugen_vrij": round(beschikbaar / totaal * 100) if totaal else None,
+            "opslag_vrij_gb": round(schijf.free / 1e9, 1),
+            "aan_sinds": duur(float(opgestart.split()[0])) if opgestart else None,
+            "laatste_meting": None if DEMO or METER["laatst_ok"] is None else duur(time.time() - METER["laatst_ok"])}
     return {"naam": socket.gethostname(), "model": model, "os": os_naam, "python": sys.version.split()[0],
-            "controles": controles, "historie": HISTORIE}
+            "controles": controles, "historie": HISTORIE, "kort": kort,
+            "pakketten": (u or {}).get("pakketten", [])}
 
 
 # ---------------------------------------------------------------- bijwerken via GitHub
@@ -1117,6 +1161,15 @@ def live():
 
 
 # ---------------------------------------------------------------- webserver
+HTML = "text/html; charset=utf-8"
+PAGINAS = {  # adres -> (bestand, soort)
+    "/": ("index.html", HTML), "/index.html": ("index.html", HTML),  # homepage met tegels
+    "/energie": ("energie.html", HTML),                               # volledig energie-overzicht
+    "/pi": ("pi.html", HTML),                                         # gezondheid van de Pi
+    "/stijl.css": ("stijl.css", "text/css; charset=utf-8"),
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def stuur(self, code, type_, body):
         self.send_response(code)
@@ -1147,9 +1200,12 @@ class Handler(BaseHTTPRequestHandler):
     def verwerk_get(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        if url.path in ("/", "/index.html"):
-            with open(os.path.join(MAP, "index.html"), "rb") as f:
-                self.stuur(200, "text/html; charset=utf-8", f.read())
+        if url.path in PAGINAS:
+            naam, type_ = PAGINAS[url.path]
+            with open(os.path.join(MAP, naam), "rb") as f:
+                self.stuur(200, type_, f.read())
+        elif url.path == "/api/maand":
+            self.json(deze_maand())
         elif url.path == "/api/samenvatting":
             start = time.time()
             antwoord = samenvatting(q.get("maand", [None])[0])

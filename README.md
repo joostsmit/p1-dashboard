@@ -1,6 +1,7 @@
-# P1 Energie Dashboard
+# Thuis-dashboard (P1 energie + Raspberry Pi)
 
-Dashboard voor de HomeWizard P1 meter: verbruik van gisteren (per uur), de opbouw van je maandrekening
+Thuis-dashboard met een homepage met tegels: energie van deze maand en de gezondheid van de Pi. Klik op een tegel voor de details.
+Het energie-overzicht (`/energie`) is voor de HomeWizard P1 meter: verbruik van gisteren (per uur), de opbouw van je maandrekening
 en eerdere maanden. Draait op bijvoorbeeld een Raspberry Pi, alleen standaard Python nodig.
 
 ![voorbeeld](voorbeeld.png)
@@ -28,7 +29,7 @@ curl -sL https://raw.githubusercontent.com/joostsmit/p1-dashboard/main/koppel_aa
 
 ## Bijwerken
 
-Klik onderaan het dashboard op **Bijwerken**. De nieuwste versie wordt opgehaald en het dashboard herstart.
+Klik onderaan de Pi-pagina op **Bijwerken**. De nieuwste versie wordt opgehaald en het dashboard herstart.
 `config.json` en je metingen (`p1_data.db`) blijven staan; die staan niet op GitHub.
 
 ## Gegevens van vóór de start
@@ -76,8 +77,15 @@ Het beschadigde bestand blijft staan als `p1_data.kapot-....db`. Mist er daarna 
 
 ## Gezondheid van de Pi
 
-Onderaan het dashboard staat hoe het met de Pi gaat: temperatuur, ventilator, voeding (te lage spanning), foutmeldingen van de SD-kaart,
-vrije opslag, geheugen, database, back-up en of de P1-meter bereikbaar is. Bovenaan rechts zie je in één oogopslag of alles in orde is.
+Op de homepage zie je in één tegel hoe het met de Pi gaat; klik erop voor de details (`/pi`): temperatuur, voeding (te lage spanning),
+foutmeldingen van de SD-kaart, vrije opslag, geheugen, database, back-up, of de P1-meter bereikbaar is en of er **updates** klaarstaan.
+De updates worden elke 6 uur bekeken (er wordt niets automatisch geïnstalleerd). Installeren doe je op de Pi met
+`sudo apt update && sudo apt full-upgrade`. Een nieuwe versie van het dashboard zelf installeer je met **Bijwerken** onderaan de Pi-pagina.
+
+## Een tegel toevoegen
+
+Tegels staan in `index.html` in de lijst `TEGELS`. Een nieuwe tegel = een regel in die lijst plus een functie die de inhoud maakt
+(zie `laadEnergie` en `laadPi` als voorbeeld). Een nieuwe pagina zet je in `PAGINAS` in `p1_dashboard.py`.
 
 ## Handige commando's op de Pi
 

@@ -3,689 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Energie Dashboard</title>
-<style>
-  :root {
-    color-scheme: light;
-    --bg: #f5f5f3; --surface: #ffffff; --border: #e4e4e0;
-    --text: #191919; --text2: #666666; --grid: #ececea;
-    --stroom: #257de0; --gas: #f47230; --vast: #a3a3a3; --termijn: #666666;
-    --good: #008a17; --bad: #d03b3b; --warn: #c98500; --banner: #fff3cd; --banner-text: #5c4400;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --bg: #111111; --surface: #191919; --border: #2c2c2c;
-      --text: #efefef; --text2: #9c9c9c; --grid: #262626;
-      --stroom: #338ced; --gas: #e76624; --vast: #5e5e5e; --termijn: #9c9c9c;
-      --good: #0aac23; --bad: #eb6263; --warn: #fab219; --banner: #3a3015; --banner-text: #f3dfa0;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-  h1 { font-size: 24px; margin: 0; }
-  h2 { font-size: 18px; margin: 36px 0 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .sub { color: var(--text2); font-size: 13px; }
-  .live { font-size: 14px; color: var(--text2); }
-  .live b { color: var(--text); font-size: 18px; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-  .tile .label { font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
-  .tile .val { font-size: 26px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .tile .extra { font-size: 13px; color: var(--text2); margin-top: 2px; }
-  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 12px; }
-  .card h3 { margin: 0 0 2px; font-size: 15px; }
-  .legend { display: flex; gap: 4px 16px; font-size: 13px; color: var(--text2); margin: 6px 0 4px; flex-wrap: wrap; }
-  .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
-  svg { display: block; width: 100%; height: auto; overflow: visible; }
-  svg text { fill: var(--text2); font-size: 11px; font-family: inherit; }
-  .tip { position: fixed; pointer-events: none; background: var(--text); color: var(--surface); padding: 6px 9px; border-radius: 6px; font-size: 12px; line-height: 1.45; display: none; z-index: 10; white-space: nowrap; }
-  .good { color: var(--good); } .bad { color: var(--bad); }
-  .banner { background: var(--banner); color: var(--banner-text); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-top: 12px; }
-  .nav { display: inline-flex; gap: 4px; }
-  button, .knop { font: inherit; font-size: 14px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 4px 10px; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--text2); }
-  button:disabled { opacity: .35; cursor: default; }
-  button.primair { background: var(--stroom); border-color: var(--stroom); color: #fff; }
-  form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-top: 10px; }
-  label.veld { display: flex; flex-direction: column; font-size: 13px; color: var(--text2); gap: 3px; }
-  select { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); height: 32px; }
-  input { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); width: 150px; }
-  .melding { font-size: 13px; margin-top: 8px; min-height: 18px; }
-  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; font-size: 13px; }
-  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--border); }
-  th:first-child, td:first-child { text-align: left; }
-  details { margin-top: 12px; font-size: 13px; color: var(--text2); }
-  summary { cursor: pointer; }
-  ol { padding-left: 20px; margin: 6px 0; }
-  .pi-status { font-size: 13px; color: var(--text2); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
-  .rond { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
-  .tile .extra.lang { overflow-wrap: anywhere; }
-  .kop-rechts { text-align: right; }
-
-  /* telefoon */
-  @media (max-width: 640px) {
-    body { font-size: 14px; }
-    main { padding: 14px 10px 40px; }
-    h1 { font-size: 20px; }
-    h2 { font-size: 16px; margin: 26px 0 8px; }
-    .kop-rechts { text-align: left; width: 100%; display: flex; justify-content: space-between; align-items: baseline; }
-    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .tile { padding: 10px 12px; }
-    .tile .val { font-size: 20px !important; overflow-wrap: anywhere; }
-    .tile .label, .tile .extra { font-size: 12px; }
-    .card { padding: 12px; margin-top: 8px; }
-    .grid2 { gap: 0; }
-    .banner { font-size: 12px; }
-    table { display: block; overflow-x: auto; white-space: nowrap; font-size: 12px; }
-    th, td { padding: 4px 6px; }
-    form { gap: 8px; }
-    input { width: 130px; }
-    .tip { white-space: normal; max-width: 260px; }
-  }
-</style>
+<title>Thuis</title>
+<link rel="stylesheet" href="/stijl.css">
 </head>
 <body>
 <main>
   <header>
     <div>
-      <h1>Energie Dashboard</h1>
-      <div class="sub" id="bijgewerkt"></div>
+      <h1>Thuis</h1>
+      <div class="sub" id="datum"></div>
     </div>
-    <div class="kop-rechts"><div class="live">Nu: <b id="live">–</b></div><a class="pi-status" id="pi-status" href="#gezondheid"></a></div>
   </header>
-  <div id="banner"></div>
-
-  <h2 id="titel-gisteren">Gisteren</h2>
-  <div class="tiles" id="tiles-gisteren"></div>
-  <div class="grid2">
-    <div class="card"><h3>Stroom per uur</h3><div class="sub">kWh</div><div id="chart-uur-stroom"></div></div>
-    <div class="card" id="card-uur-gas"><h3>Gas per uur</h3><div class="sub">m³</div><div id="chart-uur-gas"></div></div>
-  </div>
-
-  <h2><span id="titel-maand">Deze maand</span>
-    <span class="nav">
-      <button id="vorige" title="Vorige maand">‹</button>
-      <button id="volgende" title="Volgende maand">›</button>
-      <button id="naar-nu">Deze maand</button>
-    </span>
-  </h2>
-  <div id="maand-melding"></div>
-  <div class="tiles" id="tiles-maand"></div>
-  <div class="card">
-    <h3 id="titel-opbouw">Opbouw maandrekening</h3>
-    <div class="sub">Euro, opgeteld per dag (incl. vaste kosten)</div>
-    <div class="legend" id="legend-opbouw"></div>
-    <div id="chart-opbouw"></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h3>Stroom per dag</h3><div class="sub">kWh · lichte staaf = geschat</div><div id="chart-dag-stroom"></div></div>
-    <div class="card" id="card-dag-gas"><h3>Gas per dag</h3><div class="sub">m³ · lichte staaf = geschat</div><div id="chart-dag-gas"></div></div>
-  </div>
-
-  <h2>Per maand</h2>
-  <div class="card">
-    <h3>Kosten per maand</h3>
-    <div class="sub">Euro · klik op een maand om die te bekijken</div>
-    <div class="legend">
-      <span><i class="dot" style="background:var(--stroom)"></i>Stroom</span>
-      <span id="leg-gas"><i class="dot" style="background:var(--gas)"></i>Gas</span>
-      <span><i class="dot" style="background:var(--vast)"></i>Vaste kosten</span>
-      <span><i class="dot" style="background:var(--termijn)"></i>Termijnbedrag</span>
-    </div>
-    <div id="chart-maanden"></div>
-    <details><summary>Tabel</summary><div id="tabel-maanden"></div></details>
-  </div>
-
-  <h2>Tarieven</h2>
-  <div class="card">
-    <h3>Tariefperiodes</h3>
-    <div class="sub">Elke periode geldt vanaf de datum tot de volgende periode. Vóór de eerste periode gelden de tarieven uit config.json.
-      Vaste kosten = vastrecht + netbeheer − vermindering energiebelasting, per maand (stroom en gas samen). Ze worden per dag berekend (× 12 / 365).
-      "Afronden": afgesloten maanden rekenen met hele kWh per telwerk (normaal en dal) en hele m³, zoals de meeste leveranciers op de factuur doen.
-      Je kunt ook een CSV met periodes inlezen (kolommen: vanaf, stroom, gas, vast, termijn, afronden).</div>
-    <div id="lijst-tarieven"></div>
-    <form id="form-tarief">
-      <label class="veld">Vanaf<input type="date" name="vanaf" required></label>
-      <label class="veld">Stroom (€/kWh)<input type="number" step="0.00001" name="stroom" required style="width:120px"></label>
-      <label class="veld">Gas (€/m³)<input type="number" step="0.00001" name="gas" required style="width:120px"></label>
-      <label class="veld">Vaste kosten (€/maand)<input type="number" step="0.0001" name="vast" required style="width:120px"></label>
-      <label class="veld">Termijn (€/maand)<input type="number" step="0.01" name="termijn" required style="width:120px"></label>
-      <label class="veld" title="Rekenen met hele kWh per telwerk en hele m³, zoals de meeste leveranciers">Afronden zoals leverancier
-        <span style="height:32px;display:flex;align-items:center"><input type="checkbox" name="afronden" value="ja" checked style="width:auto"></span></label>
-      <button class="primair" type="submit">Toevoegen</button>
-    </form>
-    <div class="melding" id="melding-tarief"></div>
-  </div>
-
-  <div class="card">
-    <h3>Verbruik volgens je facturen</h3>
-    <div class="sub">Vul per maand de kWh en m³ in die op je factuur staan. Die maand rekent het dashboard dan precies zoals de factuur;
-      het verschil met de P1-meting wordt op de laatste dag van de maand geboekt. Zonder factuur gebruikt het dashboard de P1-meting (met afronding als die aan staat).</div>
-    <div id="lijst-facturen"></div>
-    <form id="form-factuur">
-      <label class="veld">Maand<select name="maand_nr" id="factuur-maand"></select></label>
-      <label class="veld">Jaar<select name="jaar" id="factuur-jaar"></select></label>
-      <label class="veld">Stroom (kWh)<input type="number" step="0.001" name="stroom" style="width:120px"></label>
-      <label class="veld">Gas (m³)<input type="number" step="0.001" name="gas" style="width:120px"></label>
-      <button class="primair" type="submit">Opslaan</button>
-    </form>
-    <div class="melding" id="melding-factuur"></div>
-  </div>
-
-  <h2>Gegevens inlezen</h2>
-  <div class="card">
-    <h3>CSV uit de HomeWizard app inlezen</h3>
-    <div class="sub">
-      <ol>
-        <li>HomeWizard Energy app → Instellingen → Grafieken → kies je P1 meter → <i>Exporteer grafiekdata</i>.</li>
-        <li>Kies een periode en <b>per kwartier</b> (of per uur/dag). Doe dit voor stroom en ook voor gas.</li>
-        <li>Kies de bestanden hieronder. Meerdere bestanden tegelijk mag, ook een tarieven- of facturenbestand.</li>
-      </ol>
-    </div>
-    <form id="form-csv">
-      <input type="file" id="csv-bestand" accept=".csv,text/csv" multiple style="width:auto">
-      <button class="primair" type="submit">Inlezen</button>
-    </form>
-    <div class="melding" id="melding-csv"></div>
-    <button id="wis-csv" style="display:none;margin-top:8px">Alle ingelezen CSV-gegevens wissen</button>
-    <div id="lijst-standen" style="margin-top:12px"></div>
-  </div>
-
-  <h2 id="gezondheid">Gezondheid van de Pi</h2>
-  <div class="sub" id="pi-info"></div>
-  <div id="pi-samenvatting"></div>
-  <div class="tiles" id="tiles-pi" style="margin-top:12px"></div>
-  <div class="card">
-    <h3>Temperatuur en processor, afgelopen 24 uur</h3>
-    <div class="legend"><span><i class="dot" style="background:var(--gas)"></i>Temperatuur (°C)</span><span><i class="dot" style="background:var(--stroom)"></i>Processor bezig (%)</span></div>
-    <div id="chart-pi"></div>
-  </div>
-
-  <details>
-    <summary>Tarieven en dagtabel</summary>
-    <div id="tabel"></div>
-  </details>
-
-  <div class="sub" style="margin-top:32px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-    <span id="versie"></span>
-    <button id="bijwerken">Bijwerken</button>
-    <span id="melding-bijwerken"></span>
-  </div>
+  <div class="tegels" id="tegels"></div>
 </main>
-<div class="tip" id="tip"></div>
 
 <script>
-const eur = v => v == null ? "–" : "€ " + v.toLocaleString("nl-NL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const num = (v, d = 1) => v == null ? "–" : v.toLocaleString("nl-NL", {minimumFractionDigits: d, maximumFractionDigits: d});
-const MAANDEN = ["januari","februari","maart","april","mei","juni","juli","augustus","september","oktober","november","december"];
-const tip = document.getElementById("tip");
-const NS = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
-let gekozenMaand = null;   // "2026-11" of null = deze maand
-let laatste = null;
-
-function el(tag, attrs, parent) {
-  const e = document.createElementNS(NS, tag);
-  for (const k in attrs) e.setAttribute(k, attrs[k]);
-  if (parent) parent.appendChild(e);
-  return e;
-}
-function toonTip(ev, html) {
-  tip.innerHTML = html; tip.style.display = "block";
-  const x = Math.min(ev.clientX + 12, window.innerWidth - tip.offsetWidth - 8);
-  tip.style.left = x + "px"; tip.style.top = (ev.clientY - tip.offsetHeight - 10) + "px";
-}
-function verbergTip() { tip.style.display = "none"; }
-
-// Breedte van de grafiek = echte breedte op het scherm (tekst blijft dan even groot op telefoon en pc)
-const breedte = (container, max) => Math.max(300, Math.min(max, container.clientWidth || max));
-
-// Mooie as: ronde tussenstappen
-function as(v) {
-  if (!v || v <= 0) v = 1;
-  const ruw = v / 4, p = Math.pow(10, Math.floor(Math.log10(ruw)));
-  const stap = [1, 2, 5, 10].map(m => m * p).find(s => s >= ruw);
-  const n = Math.ceil(v / stap - 1e-9);
-  return {max: stap * n, stap, n, dec: stap < 1 ? Math.max(0, -Math.floor(Math.log10(stap))) : 0};
-}
-
-function staaf(svg, x, w, yTop, yBodem, kleur, rond, dekking) {
-  const h = yBodem - yTop;
-  if (h <= 0) return;
-  const r = rond ? Math.min(4, w / 2, h) : 0;
-  el("path", {d: `M${x},${yBodem} V${yTop + r} Q${x},${yTop} ${x + r},${yTop} H${x + w - r} Q${x + w},${yTop} ${x + w},${yTop + r} V${yBodem} Z`,
-              fill: kleur, "fill-opacity": dekking}, svg);
-}
-
-// Staafgrafiek. data = [{label, waarden: [..], tip, geschat, klik}], kleuren = per waarde (gestapeld)
-function bars(container, data, kleuren, opt = {}) {
-  const refs = opt.refs || null;
-  const W = breedte(container, opt.breed ? 1040 : 520), smal = W < 600;
-  const H = opt.hoog || 200, L = opt.breed && !smal ? 50 : 40, R = refs ? (smal ? 86 : 110) : 8, T = 10, B = 24;
-  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
-  const totaal = d => d.waarden.reduce((s, v) => s + (v || 0), 0);
-  const a = as(Math.max(...(refs || [0]), ...data.map(totaal)) * (refs ? 1.05 : 1)), max = a.max;
-  const y = v => T + (H - T - B) * (1 - v / max);
-  for (let i = 0; i <= a.n; i++) {
-    const v = a.stap * i, yy = y(v);
-    el("line", {x1: L, x2: W - R, y1: yy, y2: yy, stroke: "var(--grid)"}, svg);
-    el("text", {x: L - 6, y: yy + 4, "text-anchor": "end"}, svg).textContent = (opt.euro ? "€ " : "") + num(v, a.dec);
-  }
-  const bw = (W - L - R) / data.length;
-  // labels niet over elkaar: alleen elke zoveelste tonen als er weinig ruimte is
-  const labelBreed = Math.max(...data.map(d => String(d.label).length)) * 6.5 + 6;
-  const stap = Math.max(data.length > 12 && data.length <= 24 ? 3 : 1, Math.ceil(labelBreed / bw));
-  const toonLabel = i => data.length > 24 ? (i === 0 || (i + 1) % (bw * 5 >= labelBreed ? 5 : 10) === 0) : i % stap === 0;
-  const bwMax = opt.breed ? 56 : 40;
-  data.forEach((d, i) => {
-    const x = L + i * bw, w = Math.min(bwMax, Math.max(2, bw - 2)), x0 = x + (bw - w) / 2;
-    let basis = 0;
-    const laatsteIdx = d.waarden.map((v, j) => (v || 0) > 0 ? j : -1).reduce((m, j) => Math.max(m, j), -1);
-    d.waarden.forEach((v, j) => {
-      if (!v || v <= 0) return;
-      const yb = y(basis) - (basis > 0 ? 2 : 0);   // 2px tussenruimte bij stapelen
-      staaf(svg, x0, w, y(basis + v), yb, kleuren[j], j === laatsteIdx, d.geschat ? .4 : 1);
-      basis += v;
-    });
-    if (toonLabel(i)) el("text", {x: x + bw / 2, y: H - 8, "text-anchor": "middle"}, svg).textContent = d.label;
-    const hit = el("rect", {x, y: T, width: bw, height: H - T - B, fill: "transparent", style: d.klik ? "cursor:pointer" : ""}, svg);
-    hit.addEventListener("mousemove", ev => toonTip(ev, d.tip));
-    hit.addEventListener("mouseleave", verbergTip);
-    if (d.klik) hit.addEventListener("click", () => { verbergTip(); d.klik(); });
-  });
-  el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
-  if (refs && refs.length) {
-    // termijnbedrag per maand als trapjeslijn
-    let d = "";
-    refs.forEach((v, i) => { d += `${i ? "L" : "M"}${L + i * bw},${y(v)} L${L + (i + 1) * bw},${y(v)} `; });
-    el("path", {d, fill: "none", stroke: "var(--termijn)", "stroke-width": 1.5, "stroke-dasharray": "5 4"}, svg);
-    const laatsteRef = refs[refs.length - 1];
-    el("text", {x: W - R + 8, y: y(laatsteRef) + 4, style: "fill:var(--text)"}, svg).textContent = (smal ? "" : "Termijn ") + eur(laatsteRef);
-  }
-  container.replaceChildren(svg);
-}
-
-// Lijngrafiek: opbouw van de maand
-function opbouw(container, m) {
-  const W = breedte(container, 1040), smal = W < 600, H = smal ? 220 : 260, L = smal ? 40 : 50, R = smal ? 86 : 110, T = 12, B = 26;
-  const n = m.dagen_in_maand;
-  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
-  const a = as(Math.max(m.termijnbedrag, m.verwachting, m.tot_nu) * 1.05), max = a.max;
-  const x = d => L + (W - L - R) * d / n;
-  const y = v => T + (H - T - B) * (1 - v / max);
-  for (let i = 0; i <= a.n; i++) {
-    const v = a.stap * i;
-    el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--grid)"}, svg);
-    el("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}, svg).textContent = "€ " + Math.round(v);
-  }
-  for (let d = 1; d <= n; d++) if (d === 1 || d % 5 === 0) el("text", {x: x(d - .5), y: H - 8, "text-anchor": "middle"}, svg).textContent = d;
-  el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
-
-  const labels = [];
-  el("line", {x1: L, x2: W - R, y1: y(m.termijnbedrag), y2: y(m.termijnbedrag), stroke: "var(--termijn)", "stroke-width": 1.5, "stroke-dasharray": "5 4"}, svg);
-  labels.push([y(m.termijnbedrag), (smal ? "" : "Termijn ") + eur(m.termijnbedrag)]);
-
-  const pts = [[0, 0]];
-  m.dagen.forEach(d => { if (d.cumulatief != null) pts.push([d.dag, d.cumulatief]); });
-  const eind = pts[pts.length - 1];
-  if (!m.compleet && m.dagen_met_data) {
-    el("line", {x1: x(eind[0]), y1: y(eind[1]), x2: x(n), y2: y(m.verwachting), stroke: "var(--stroom)", "stroke-width": 2, "stroke-opacity": .45, "stroke-dasharray": "2 4", "stroke-linecap": "round"}, svg);
-    labels.push([y(m.verwachting), (smal ? "≈ " : "Verwacht ") + eur(m.verwachting)]);
-  } else {
-    labels.push([y(eind[1]), (smal ? "" : "Totaal ") + eur(eind[1])]);
-  }
-  el("path", {d: "M" + pts.map(p => `${x(p[0])},${y(p[1])}`).join(" L"), fill: "none", stroke: "var(--stroom)", "stroke-width": 2, "stroke-linejoin": "round"}, svg);
-  el("circle", {cx: x(eind[0]), cy: y(eind[1]), r: 4.5, fill: "var(--stroom)", stroke: "var(--surface)", "stroke-width": 2}, svg);
-  // labels rechts, niet over elkaar
-  labels.sort((p, q) => p[0] - q[0]);
-  for (let i = 1; i < labels.length; i++) if (labels[i][0] - labels[i - 1][0] < 15) labels[i][0] = labels[i - 1][0] + 15;
-  labels.forEach(([yy, t]) => el("text", {x: W - R + 8, y: yy + 4, style: "fill:var(--text)"}, svg).textContent = t);
-
-  const cross = el("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-opacity": 0}, svg);
-  const mn = MAANDEN[m.maand_nr - 1];
-  m.dagen.forEach(d => {
-    const hit = el("rect", {x: x(d.dag - 1), y: T, width: x(1) - L, height: H - T - B, fill: "transparent"}, svg);
-    hit.addEventListener("mousemove", ev => {
-      cross.setAttribute("x1", x(d.dag)); cross.setAttribute("x2", x(d.dag)); cross.setAttribute("stroke-opacity", .5);
-      toonTip(ev, d.cumulatief == null ? `${d.dag} ${mn}<br>nog niet bekend`
-        : `${d.dag} ${mn}${m.lopend && d.dag === m.vandaag ? " (tot nu)" : ""}${d.geschat ? " · geschat" : ""}<br>`
-          + (d.kosten == null ? "geen gegevens (alleen vaste kosten)" : `Deze dag: <b>${eur(d.kosten)}</b>`)
-          + (d.afronding_stroom || d.afronding_gas ? `<br>incl. ${d.correctie === "factuur" ? "correctie volgens factuur" : "afronding leverancier"}: ${num(d.afronding_stroom || 0, 2)} kWh, ${num(d.afronding_gas || 0, 2)} m³` : "")
-          + `<br>Opgeteld: <b>${eur(d.cumulatief)}</b>`);
-    });
-    hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
-  });
-  container.replaceChildren(svg);
-}
-
-function tile(label, waarde, extra, kleur) {
-  return `<div class="tile"><div class="label">${kleur ? `<i class="dot" style="background:${kleur}"></i>` : ""}${label}</div>
-          <div class="val">${waarde}</div><div class="extra">${extra || "&nbsp;"}</div></div>`;
-}
-const maandKey = (j, m) => `${j}-${String(m).padStart(2, "0")}`;
-const uurLabel = u => String(u).padStart(2, "0");
-
-async function laad() {
-  let s;
-  const toonFout = (tekst, details) => {
-    $("banner").innerHTML = `<div class="banner"><b>Het dashboard kan de gegevens niet laden.</b> ${tekst}
-      ${details ? `<details style="margin-top:6px"><summary>Technische details</summary><pre style="white-space:pre-wrap;font-size:11px">${details.replace(/</g, "&lt;")}</pre></details>` : ""}
-      <div style="margin-top:6px">Maak een schermafbeelding van deze melding (met de details open) en stuur die naar Claude.</div></div>`;
-  };
-  try {
-    const antwoord = await fetch("/api/samenvatting" + (gekozenMaand ? "?maand=" + gekozenMaand : ""));
-    const tekst = await antwoord.text();
-    try { s = JSON.parse(tekst); } catch (e) { toonFout(`Onverwacht antwoord (${antwoord.status}).`, tekst.slice(0, 2000)); return; }
-    if (!antwoord.ok) { toonFout(s.fout, s.details); return; }
-  } catch (e) { toonFout(`Geen antwoord van de Pi (${e.message}). Draait het dashboard nog?`, ""); return; }
-  laatste = s;
-  const g = s.gisteren, m = s.maand, t = s.tarieven;
-
-  $("bijgewerkt").textContent = s.laatste_meting
-    ? "Laatste meting: " + new Date(s.laatste_meting).toLocaleString("nl-NL", {dateStyle: "medium", timeStyle: "short"})
-    : "Nog geen metingen van de P1 meter";
-  $("titel-gisteren").textContent = `Gisteren — ${new Date(g.datum).toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"})}`;
-
-  let banner = "";
-  if (s.demo) banner += `<div class="banner">Demo-modus: dit zijn verzonnen gegevens om te laten zien hoe het werkt.</div>`;
-  else if (s.meter && s.meter.fout) {
-    const sinds = new Date(s.meter.fout_sinds).toLocaleString("nl-NL", {dateStyle: "medium", timeStyle: "short"});
-    banner += `<div class="banner"><b>De Pi krijgt geen gegevens van de P1-meter</b> (sinds ${sinds}). Zoekt op IP-adres <b>${veilig(s.meter.ip)}</b>.
-      Klopt dat IP-adres nog en staat de lokale API aan in de HomeWizard app?
-      <details style="margin-top:4px"><summary>Foutmelding</summary>${veilig(s.meter.fout)}</details></div>`;
-  }
-  else if (!s.eerste_meting) banner += `<div class="banner">Nog geen metingen van de P1-meter. De eerste meting komt binnen 5 minuten.</div>`;
-  else if (Date.now() - new Date(s.laatste_meting) > 30 * 60 * 1000) banner += `<div class="banner">De laatste meting van de P1-meter is van ${new Date(s.laatste_meting).toLocaleString("nl-NL", {dateStyle: "medium", timeStyle: "short"})}: er komt niets nieuws binnen.</div>`;
-  const h = s.herstel;
-  if (h && Date.now() - new Date(h.moment) < 7 * 864e5) {
-    banner += `<div class="banner"><b>De database was beschadigd en is op ${new Date(h.moment).toLocaleString("nl-NL", { dateStyle: "long", timeStyle: "short" })} hersteld.</b>
-      ${num(h.gered, 0)} metingen gered${h.uit_backup ? `, ${num(h.uit_backup, 0)} aangevuld uit de back-up` : ""}; nu ${num(h.totaal, 0)} metingen in totaal.
-      Mist er iets? Lees de HomeWizard-exports opnieuw in (onderaan). Het oude bestand staat nog op de Pi als <code>${h.kapot}</code>.</div>`;
-  }
-  $("banner").innerHTML = banner;
-
-  // --- gisteren
-  const gisGeschat = g.geschat ? "geschat" : "";
-  let tg = tile("Stroom", num(g.stroom) + " kWh", [eur(g.kosten_stroom), gisGeschat].filter(Boolean).join(" · "), "var(--stroom)");
-  if (s.heeft_gas) tg += tile("Gas", num(g.gas, 2) + " m³", [eur(g.kosten_gas), gisGeschat].filter(Boolean).join(" · "), "var(--gas)");
-  tg += tile("Kosten gisteren", eur(g.kosten), "zonder vaste kosten");
-  $("tiles-gisteren").innerHTML = tg;
-  const uurTip = (u, v, e, d) => `${uurLabel(u.uur)}:00 – ${uurLabel(u.uur + 1)}:00${u.geschat ? " · geschat" : ""}<br><b>${num(v, d)} ${e}</b>`;
-  bars($("chart-uur-stroom"), s.uren.map(u => ({label: uurLabel(u.uur), waarden: [u.stroom], geschat: u.geschat, tip: uurTip(u, u.stroom, "kWh", 2)})), ["var(--stroom)"]);
-  $("card-uur-gas").style.display = $("card-dag-gas").style.display = s.heeft_gas ? "" : "none";
-  $("leg-gas").style.display = s.heeft_gas ? "" : "none";
-  if (s.heeft_gas) bars($("chart-uur-gas"), s.uren.map(u => ({label: uurLabel(u.uur), waarden: [u.gas], geschat: u.geschat, tip: uurTip(u, u.gas, "m³", 3)})), ["var(--gas)"]);
-
-  // --- gekozen maand
-  const mn = MAANDEN[m.maand_nr - 1];
-  $("titel-maand").textContent = (m.lopend ? "Deze maand — " : "") + `${mn} ${m.jaar}`;
-  $("naar-nu").style.display = m.lopend ? "none" : "";
-  const keys = s.maanden.map(x => maandKey(x.jaar, x.maand_nr));
-  const idx = keys.indexOf(maandKey(m.jaar, m.maand_nr));
-  $("vorige").disabled = idx <= 0;
-  $("volgende").disabled = idx < 0 || idx >= keys.length - 1;
-
-  const verwacht = m.compleet ? m.tot_nu : m.verwachting;
-  const verschil = verwacht - m.termijnbedrag;
-  let melding = "";
-  if (!m.dagen_met_data && !(m.lopend && m.dagen[m.vandaag - 1].kosten != null))
-    melding = `<div class="banner">Nog geen verbruik bekend voor ${mn}. Lees onderaan een HomeWizard-export in die ${mn} bevat.</div>`;
-  else if (m.dagen_geschat)
-    melding = `<div class="banner">${m.dagen_geschat} ${m.dagen_geschat === 1 ? "dag is" : "dagen zijn"} geschat: het verbruik tussen twee metingen is gelijk over de dagen verdeeld.</div>`;
-  $("maand-melding").innerHTML = melding;
-
-  let tm = tile(m.lopend ? "Kosten tot nu" : "Kosten", eur(m.tot_nu), m.lopend ? `dag ${m.vandaag} van ${m.dagen_in_maand}` : (m.compleet ? "hele maand" : `${m.dagen_met_data} van ${m.dagen_in_maand} dagen bekend`));
-  if (!m.compleet) tm += tile("Verwachting hele maand", eur(m.verwachting), m.dagen_met_data ? `op basis van ${m.dagen_met_data} ${m.dagen_met_data === 1 ? "dag" : "dagen"}` : "nog te weinig gegevens");
-  tm += tile("Termijnbedrag", eur(m.termijnbedrag),
-    m.dagen_met_data ? `<span class="${verschil > 0 ? "bad" : "good"}">${verschil > 0 ? "▲ " + eur(verschil) + " te weinig" : "▼ " + eur(-verschil) + " over"}</span>` : "");
-  const corrNaam = m.correctie === "factuur" ? "correctie factuur" : "afronding";
-  const afr = (v, e) => v ? ` · incl. ${corrNaam} ${v > 0 ? "+" : "−"}${num(Math.abs(v), 2)} ${e}` : (m.correctie === "factuur" ? " · volgens factuur" : "");
-  tm += tile("Stroom", num(m.stroom, m.afronding_stroom ? 0 : 1) + " kWh", eur(m.kosten_stroom) + afr(m.afronding_stroom, "kWh"), "var(--stroom)");
-  if (s.heeft_gas) tm += tile("Gas", num(m.gas, m.afronding_gas ? 0 : 1) + " m³", eur(m.kosten_gas) + afr(m.afronding_gas, "m³"), "var(--gas)");
-  $("tiles-maand").innerHTML = tm;
-
-  $("legend-opbouw").innerHTML = `<span><i class="dot" style="background:var(--stroom)"></i>Kosten ${m.lopend ? "tot nu" : ""}</span>`
-    + (!m.compleet && m.dagen_met_data ? `<span><i class="dot" style="background:var(--stroom);opacity:.4"></i>Verwachting</span>` : "")
-    + `<span><i class="dot" style="background:var(--termijn)"></i>Termijnbedrag</span>`;
-  opbouw($("chart-opbouw"), m);
-  const dagTip = (d, v, e, dec) => `${d.dag} ${mn.slice(0, 3)}${m.lopend && d.dag === m.vandaag ? " (tot nu)" : ""}${d.geschat ? " · geschat" : ""}<br><b>${num(v, dec)} ${e}</b>`;
-  bars($("chart-dag-stroom"), m.dagen.map(d => ({label: String(d.dag), waarden: [d.stroom], geschat: d.geschat, tip: dagTip(d, d.stroom, "kWh", 1)})), ["var(--stroom)"]);
-  if (s.heeft_gas) bars($("chart-dag-gas"), m.dagen.map(d => ({label: String(d.dag), waarden: [d.gas], geschat: d.geschat, tip: dagTip(d, d.gas, "m³", 2)})), ["var(--gas)"]);
-
-  // --- per maand
-  bars($("chart-maanden"), s.maanden.map(x => {
-    const naam = `${MAANDEN[x.maand_nr - 1]} ${x.jaar}`;
-    return {
-      label: MAANDEN[x.maand_nr - 1].slice(0, 3) + (x.maand_nr === 1 || s.maanden.length < 13 ? " " + String(x.jaar).slice(2) : ""),
-      waarden: [x.kosten_stroom, x.kosten_gas, x.kosten_vast],
-      geschat: !x.compleet && !x.lopend,
-      klik: () => { gekozenMaand = maandKey(x.jaar, x.maand_nr); laad(); $("titel-maand").scrollIntoView({behavior: "smooth"}); },
-      tip: `<b>${naam}</b>${x.lopend ? " (tot nu)" : (!x.compleet ? ` (${x.dagen_met_data} dagen bekend)` : "")}<br>`
-        + `Stroom: ${eur(x.kosten_stroom)} (${num(x.stroom, 0)} kWh)<br>` + (s.heeft_gas ? `Gas: ${eur(x.kosten_gas)} (${num(x.gas, 0)} m³)<br>` : "")
-        + `Vaste kosten: ${eur(x.kosten_vast)}<br>Totaal: <b>${eur(x.tot_nu)}</b><br>Termijnbedrag: ${eur(x.termijnbedrag)}` + (x.lopend ? `<br>Verwacht: ${eur(x.verwachting)}` : ""),
-    };
-  }), ["var(--stroom)", "var(--gas)", "var(--vast)"], {breed: true, hoog: 240, refs: s.maanden.map(x => x.termijnbedrag), euro: true});
-  $("tabel-maanden").innerHTML = `<table><tr><th>Maand</th><th>Stroom kWh</th>${s.heeft_gas ? "<th>Gas m³</th>" : ""}<th>Kosten</th><th>t.o.v. termijn</th></tr>`
-    + s.maanden.map(x => {
-      const v = (x.compleet ? x.tot_nu : x.verwachting) - x.termijnbedrag;
-      return `<tr><td>${MAANDEN[x.maand_nr - 1]} ${x.jaar}${x.lopend ? " (tot nu)" : (!x.compleet ? " (deels)" : "")}</td><td>${num(x.stroom, 0)}</td>${s.heeft_gas ? `<td>${num(x.gas, 0)}</td>` : ""}<td>${eur(x.tot_nu)}</td><td class="${v > 0 ? "bad" : "good"}">${v > 0 ? "+" : "−"}${eur(Math.abs(v))}</td></tr>`;
-    }).join("") + "</table>";
-
-  // --- tarieven
-  const nl = v => new Date(v).toLocaleDateString("nl-NL", {day: "numeric", month: "long", year: "numeric"});
-  $("lijst-tarieven").innerHTML = `<table><tr><th>Vanaf</th><th>Stroom €/kWh</th><th>Gas €/m³</th><th>Vaste kosten €/mnd</th><th>Termijn €/mnd</th><th>Afronden</th><th></th></tr>`
-    + s.perioden.map(p => `<tr><td>${nl(p.vanaf)}</td><td>${num(p.stroom, 5)}</td><td>${num(p.gas, 5)}</td><td>${num(p.vast, 2)}</td><td>${num(p.termijn, 2)}</td><td>${p.afronden ? "ja" : "nee"}</td><td><button data-vanaf="${p.vanaf}" class="weg-tarief">Verwijder</button></td></tr>`).join("")
-    + `<tr class="sub"><td>${s.perioden.length ? "geen periode" : "altijd"} (config.json)</td><td>${num(t.stroom_prijs_per_kwh, 5)}</td><td>${num(t.gas_prijs_per_m3, 5)}</td><td>${num(t.vaste_kosten_per_maand, 2)}</td><td>${num(t.termijnbedrag_per_maand, 2)}</td><td>${t.afronden ? "ja" : "nee"}</td><td></td></tr></table>`;
-  document.querySelectorAll("button.weg-tarief").forEach(b => b.onclick = async () => {
-    await fetch("/api/tarief?vanaf=" + b.dataset.vanaf, {method: "DELETE"}); laad();
-  });
-
-  // --- facturen
-  $("lijst-facturen").innerHTML = s.facturen.length
-    ? `<table><tr><th>Maand</th><th>Stroom kWh</th><th>Gas m³</th><th></th></tr>` + s.facturen.map(f => {
-        const [j, mm] = f.maand.split("-").map(Number);
-        return `<tr><td>${MAANDEN[mm - 1]} ${j}</td><td>${num(f.stroom, 0)}</td><td>${num(f.gas, 0)}</td><td><button data-maand="${f.maand}" class="weg-factuur">Verwijder</button></td></tr>`;
-      }).join("") + "</table>" : "";
-  document.querySelectorAll("button.weg-factuur").forEach(b => b.onclick = async () => {
-    await fetch("/api/factuur?maand=" + b.dataset.maand, {method: "DELETE"}); laad();
-  });
-
-  // --- handmatige standen
-  $("lijst-standen").innerHTML = s.handmatig.length
-    ? `<div class="sub">Eerder met de hand ingevulde standen:</div><table><tr><th>Datum</th><th>Stroom kWh</th><th>Gas m³</th><th></th></tr>` + s.handmatig.map(h =>
-        `<tr><td>${new Date(h.datum).toLocaleDateString("nl-NL", {day: "numeric", month: "long", year: "numeric"})}</td><td>${num(h.stroom, 3)}</td><td>${num(h.gas, 3)}</td><td><button data-ts="${h.ts}" class="weg">Verwijder</button></td></tr>`).join("") + "</table>"
-    : "";
-  document.querySelectorAll("button.weg").forEach(b => b.onclick = async () => {
-    await fetch("/api/meterstand?ts=" + b.dataset.ts, {method: "DELETE"}); laad();
-  });
-  if (s.csv && !$("melding-csv").textContent)
-    $("melding-csv").innerHTML = `<span class="sub">Al ingelezen: ${s.csv.aantal} standen van ${new Date(s.csv.van).toLocaleDateString("nl-NL")} t/m ${new Date(s.csv.tot).toLocaleDateString("nl-NL")}.</span>`;
-  $("wis-csv").style.display = s.csv ? "" : "none";
-
-  // --- dagtabel
-  const rijen = m.dagen.filter(d => d.cumulatief != null).map(d =>
-    `<tr><td>${d.dag} ${mn}${d.geschat ? " (geschat)" : ""}${d.afronding_stroom || d.afronding_gas ? (d.correctie === "factuur" ? " (incl. correctie factuur)" : " (incl. afronding)") : ""}</td><td>${num(d.stroom, 2)}</td>${s.heeft_gas ? `<td>${num(d.gas, 2)}</td>` : ""}<td>${eur(d.kosten)}</td><td>${eur(d.cumulatief)}</td></tr>`).join("");
-  $("tabel").innerHTML =
-    `<p>Tarieven op 1 ${mn}: stroom € ${num(m.tarief.stroom, 5)}/kWh${s.heeft_gas ? `, gas € ${num(m.tarief.gas, 5)}/m³` : ""}, vaste kosten ${eur(m.tarief.vast)}/maand, termijn ${eur(m.tarief.termijn)}.
-     ${m.tarief.afronden ? "Afgesloten maanden worden afgerond zoals leveranciers doen: hele kWh per telwerk (normaal en dal) en hele m³, gemeten op de 1e van de maand." : "Deze periode wordt niet afgerond."}</p>
-     <table><tr><th>Dag</th><th>Stroom kWh</th>${s.heeft_gas ? "<th>Gas m³</th>" : ""}<th>Kosten</th><th>Opgeteld</th></tr>${rijen}</table>`;
-}
-
-function verschuif(stap) {
-  const keys = laatste.maanden.map(x => maandKey(x.jaar, x.maand_nr));
-  const i = keys.indexOf(maandKey(laatste.maand.jaar, laatste.maand.maand_nr)) + stap;
-  if (i < 0 || i >= keys.length) return;
-  gekozenMaand = i === keys.length - 1 ? null : keys[i];
-  laad();
-}
-$("vorige").onclick = () => verschuif(-1);
-$("volgende").onclick = () => verschuif(1);
-$("naar-nu").onclick = () => { gekozenMaand = null; laad(); };
-
-// keuzelijsten maand en jaar (werkt in elke browser); standaard: vorige maand
-(() => {
-  const vorig = new Date(); vorig.setDate(1); vorig.setMonth(vorig.getMonth() - 1);
-  $("factuur-maand").innerHTML = MAANDEN.map((n, i) => `<option value="${i + 1}" ${i === vorig.getMonth() ? "selected" : ""}>${n}</option>`).join("");
-  const jaren = []; for (let j = new Date().getFullYear(); j >= new Date().getFullYear() - 5; j--) jaren.push(j);
-  $("factuur-jaar").innerHTML = jaren.map(j => `<option ${j === vorig.getFullYear() ? "selected" : ""}>${j}</option>`).join("");
-})();
-
-$("form-factuur").onsubmit = async ev => {
-  ev.preventDefault();
-  const f = Object.fromEntries(new FormData(ev.target));
-  f.maand = `${f.jaar}-${String(f.maand_nr).padStart(2, "0")}`;
-  const r = await (await fetch("/api/factuur", {method: "POST", body: JSON.stringify(f)})).json();
-  $("melding-factuur").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
-  if (r.ok) { ev.target.stroom.value = ""; ev.target.gas.value = ""; laad(); }
-};
-
-$("form-tarief").onsubmit = async ev => {
-  ev.preventDefault();
-  const r = await (await fetch("/api/tarief", {method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(ev.target)))})).json();
-  $("melding-tarief").innerHTML = r.ok ? `<span class="good">Opgeslagen.</span>` : `<span class="bad">Fout: ${r.fout}</span>`;
-  if (r.ok) { ev.target.reset(); laad(); }
-};
-
-$("form-csv").onsubmit = async ev => {
-  ev.preventDefault();
-  const bestanden = $("csv-bestand").files;
-  const knop = ev.target.querySelector("button");
-  if (!bestanden.length) { $("melding-csv").innerHTML = `<span class="bad">Kies eerst een bestand.</span>`; return; }
-  knop.disabled = true;
-  const regels = [];
-  for (const b of bestanden) {
-    $("melding-csv").innerHTML = regels.concat(`<span class="sub">${b.name}: bezig met inlezen...</span>`).join("<br>");
-    try {
-      const antwoord = await fetch("/api/import", {method: "POST", body: await b.text()});
-      const tekst = await antwoord.text();
-      let r;
-      try { r = JSON.parse(tekst); } catch (e) { r = {ok: false, fout: `onverwacht antwoord van de server (${antwoord.status}): ${tekst.slice(0, 120)}`}; }
-      regels.push(r.ok
-        ? (r.tarieven ? `<span class="good">${b.name}: ${r.aantal} tariefperiodes ingelezen.</span>`
-          : r.facturen ? `<span class="good">${b.name}: ${r.aantal} ${r.aantal === 1 ? "factuur" : "facturen"} ingelezen (${r.van} t/m ${r.tot}).</span>`
-                    : `<span class="good">${b.name}: ${r.aantal} standen ingelezen (${r.van} t/m ${r.tot}).</span>`)
-          + (r.overgeslagen ? `<br><span class="sub">${r.overgeslagen} regels overgeslagen, bijv.: ${r.eerste_fout}</span>` : "")
-          + Object.entries(r.soort || {}).map(([k, v]) => `<br><span class="sub">${k}: ${v}</span>`).join("")
-        : `<span class="bad">${b.name}: ${r.fout}</span>`);
-    } catch (e) {
-      regels.push(`<span class="bad">${b.name}: kon niet versturen (${e.message})</span>`);
-    }
-  }
-  $("melding-csv").innerHTML = regels.join("<br>");
-  knop.disabled = false;
-  laad();
-};
-
-$("wis-csv").onclick = async () => {
-  if (!confirm("Alle ingelezen CSV-gegevens wissen? Wat de Pi zelf gemeten heeft blijft staan.")) return;
-  const r = await (await fetch("/api/csv", {method: "DELETE"})).json();
-  $("melding-csv").innerHTML = `<span class="good">${r.aantal} ingelezen standen gewist.</span>`;
-  laad();
-};
-
-async function laadVersie() {
-  const v = await (await fetch("/api/versie")).json();
-  $("versie").textContent = v.versie ? "Versie " + v.versie : "";
-}
-$("bijwerken").onclick = async () => {
-  const knop = $("bijwerken"), m = $("melding-bijwerken");
-  knop.disabled = true; m.textContent = "Zoeken naar een nieuwe versie...";
-  try {
-    const r = await (await fetch("/api/bijwerken", {method: "POST"})).json();
-    if (!r.ok) { m.innerHTML = `<span class="bad">${r.fout}</span>`; knop.disabled = false; return; }
-    if (!r.bijgewerkt) { m.innerHTML = `<span class="good">Je hebt al de nieuwste versie.</span>`; knop.disabled = false; return; }
-    m.innerHTML = `<span class="good">Bijgewerkt: ${r.wijzigingen.join(", ")}. Herstarten...</span>`;
-    // wachten tot het dashboard weer draait en dan de pagina verversen
-    await new Promise(ok => setTimeout(ok, 3000));
-    for (let i = 0; i < 30; i++) {
-      try { if ((await fetch("/api/versie")).ok) { location.reload(); return; } } catch (e) {}
-      await new Promise(ok => setTimeout(ok, 1000));
-    }
-    m.innerHTML = `<span class="bad">Het dashboard komt niet terug. Kijk op de Pi: sudo systemctl status p1-dashboard</span>`;
-  } catch (e) { m.innerHTML = `<span class="bad">Fout: ${e.message}</span>`; knop.disabled = false; }
-};
-
-async function laadLive() {
-  try {
-    const l = await (await fetch("/api/live")).json();
-    $("live").textContent = l.vermogen_w == null ? "–" : l.vermogen_w.toLocaleString("nl-NL") + " W";
-  } catch (e) {}
-}
-
-
-// ---------------------------------------------------------------- gezondheid van de Pi
-const STATUS = {ok: ["var(--good)", "In orde"], let_op: ["var(--warn)", "Let op"], fout: ["var(--bad)", "Probleem"], onbekend: ["var(--vast)", "Onbekend"]};
+const NS = "http://www.w3.org/2000/svg";
+const eur = v => v == null ? "–" : "€ " + v.toLocaleString("nl-NL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const num = (v, d = 0) => v == null ? "–" : v.toLocaleString("nl-NL", {minimumFractionDigits: d, maximumFractionDigits: d});
 const veilig = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const MAANDEN = ["januari","februari","maart","april","mei","juni","juli","augustus","september","oktober","november","december"];
+const STATUS = {ok: ["var(--good)", "Alles in orde"], let_op: ["var(--warn)", "Let op"], fout: ["var(--bad)", "Probleem"], onbekend: ["var(--vast)", "Onbekend"]};
 const rondje = st => `<i class="rond" style="background:${STATUS[st][0]}"></i>`;
+const mini = items => `<div class="mini">${items.map(([l, w]) => `<div>${l}<b>${w}</b></div>`).join("")}</div>`;
 
-function piGrafiek(container, historie) {
-  const punten = historie.filter(h => h[1] != null || h[2] != null);
-  if (punten.length < 2) { container.innerHTML = `<div class="sub" style="padding:20px 0">Wordt elke 5 minuten bijgehouden; na een herstart begint de grafiek opnieuw.</div>`; return; }
-  const W = breedte(container, 1040), H = 200, L = 40, R = W < 600 ? 16 : 40, T = 10, B = 24;
-  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
-  const t0 = punten[0][0], t1 = Math.max(punten[punten.length - 1][0], t0 + 3600);
-  const x = t => L + (W - L - R) * (t - t0) / (t1 - t0);
-  const y = v => T + (H - T - B) * (1 - Math.min(v, 100) / 100);
-  for (let v = 0; v <= 100; v += 25) {
-    el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--grid)"}, svg);
-    el("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}, svg).textContent = v;
+// Kleine grafiek zonder assen: staafjes (soort "staaf") of een lijn (soort "lijn")
+function sparkline(waarden, kleur, soort = "staaf") {
+  const W = 300, H = 46, n = waarden.length;
+  const max = Math.max(...waarden.filter(v => v != null), 0.001);
+  const min = soort === "lijn" ? Math.min(...waarden.filter(v => v != null)) : 0;
+  const y = v => H - 2 - (H - 6) * (v - min) / Math.max(max - min, 0.001);
+  let inhoud = "";
+  if (soort === "staaf") {
+    const w = W / n;
+    waarden.forEach((v, i) => {
+      if (v != null) inhoud += `<rect x="${i * w + 1}" y="${y(v)}" width="${Math.max(w - 2, 1)}" height="${H - 2 - y(v)}" rx="1.5" fill="${kleur}"/>`;
+      else inhoud += `<rect x="${i * w + 1}" y="${H - 3}" width="${Math.max(w - 2, 1)}" height="1" fill="var(--grid)"/>`;
+    });
+  } else {
+    const p = waarden.map((v, i) => v == null ? null : `${W * i / Math.max(n - 1, 1)},${y(v)}`).filter(Boolean);
+    inhoud = `<path d="M${p.join(" L")}" fill="none" stroke="${kleur}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
   }
-  const uur = 3600, eerste = Math.ceil(t0 / uur) * uur, stap = (t1 - t0) > 12 * uur ? (W < 600 ? 6 : 3) * uur : (W < 600 ? 2 : 1) * uur;
-  for (let t = eerste; t <= t1; t += uur) {
-    const d = new Date(t * 1000);
-    if ((d.getHours() * uur) % stap === 0) el("text", {x: x(t), y: H - 8, "text-anchor": "middle"}, svg).textContent = String(d.getHours()).padStart(2, "0") + ":00";
-  }
-  el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
-  [[1, "var(--gas)"], [2, "var(--stroom)"]].forEach(([i, kleur]) => {
-    const p = punten.filter(h => h[i] != null);
-    if (p.length) el("path", {d: "M" + p.map(h => `${x(h[0])},${y(h[i])}`).join(" L"), fill: "none", stroke: kleur, "stroke-width": 2, "stroke-linejoin": "round"}, svg);
-  });
-  const cross = el("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-opacity": 0}, svg);
-  const hit = el("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"}, svg);
-  hit.addEventListener("mousemove", ev => {
-    const r = svg.getBoundingClientRect(), t = t0 + (t1 - t0) * ((ev.clientX - r.left) / r.width * W - L) / (W - L - R);
-    const h = punten.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
-    cross.setAttribute("x1", x(h[0])); cross.setAttribute("x2", x(h[0])); cross.setAttribute("stroke-opacity", .5);
-    toonTip(ev, `${new Date(h[0] * 1000).toLocaleTimeString("nl-NL", {hour: "2-digit", minute: "2-digit"})}<br>Temperatuur: <b>${h[1] == null ? "–" : num(h[1], 1) + " °C"}</b><br>Processor: <b>${h[2] == null ? "–" : h[2] + "%"}</b>`);
-  });
-  hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
-  container.replaceChildren(svg);
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px;margin-top:12px">${inhoud}</svg>`;
 }
 
-async function laadGezondheid() {
-  let g;
-  try { g = await (await fetch("/api/gezondheid")).json(); } catch (e) { return; }
-  const c = g.controles;
-  const slechtste = c.some(k => k.status === "fout") ? "fout" : c.some(k => k.status === "let_op") ? "let_op" : "ok";
-  const aandacht = c.filter(k => k.status === "fout" || k.status === "let_op");
-  $("pi-status").innerHTML = `${rondje(slechtste)} ${veilig(g.naam)}: ${slechtste === "ok" ? "alles in orde" : (slechtste === "fout" ? "probleem" : "let op") + " – " + aandacht.map(k => k.label).join(", ")}`;
-  $("pi-info").textContent = [g.naam, g.model, g.os, "Python " + g.python].filter(Boolean).join(" · ");
-  $("pi-samenvatting").innerHTML = slechtste === "ok" ? ""
-    : `<div class="banner">${aandacht.map(k => `<b>${k.label}:</b> ${veilig(k.waarde)}${k.extra ? " — " + veilig(k.extra) : ""}`).join("<br>")}</div>`;
-  $("tiles-pi").innerHTML = c.map(k =>
-    `<div class="tile"><div class="label">${rondje(k.status)}${k.label}</div><div class="val" style="font-size:20px">${veilig(k.waarde)}</div><div class="extra lang">${k.extra ? veilig(k.extra) : "&nbsp;"}</div></div>`).join("");
-  piGrafiek($("chart-pi"), g.historie);
+// ---------------------------------------------------------------- tegels
+// Een nieuwe tegel toevoegen = een regel in deze lijst + een functie die de inhoud maakt.
+const TEGELS = [
+  {id: "energie", link: "/energie", titel: "Energie", meer: "Volledig overzicht", laad: laadEnergie, elke: 60},
+  {id: "pi", link: "/pi", titel: "Raspberry Pi", meer: "Details", laad: laadPi, elke: 60},
+];
+
+async function laadEnergie() {
+  const [r, l] = await Promise.all([fetch("/api/maand").then(x => x.json()), fetch("/api/live").then(x => x.json()).catch(() => ({}))]);
+  if (r.fout) throw new Error(r.fout);
+  const m = r.maand;
+  const verschil = m.verwachting - m.termijnbedrag;
+  const kleur = verschil > 0 ? "bad" : "good";
+  const kosten = m.dagen.map(d => d.dag <= m.vandaag ? d.kosten : null);  // hele maand, toekomst leeg
+  return {
+    rechts: l.vermogen_w == null ? "" : `Nu <b>${num(l.vermogen_w)} W</b>`,
+    html: `<div class="tegel-sub" style="margin-top:10px">${MAANDEN[m.maand_nr - 1][0].toUpperCase() + MAANDEN[m.maand_nr - 1].slice(1)} tot nu toe${r.demo ? " (demo)" : ""}</div>
+      <div class="tegel-groot" style="margin-top:0">${eur(m.tot_nu)}</div>
+      <div class="tegel-sub">Verwachting hele maand <b>${eur(m.verwachting)}</b> ·
+        <span class="${kleur}">${eur(Math.abs(verschil))} ${verschil > 0 ? "boven" : "onder"} termijn</span></div>
+      ${mini([["Stroom", num(m.stroom) + " kWh"], ...(r.heeft_gas ? [["Gas", num(m.gas) + " m³"]] : []),
+              ["Gem. per dag", eur(m.dagen_met_data ? (m.kosten_stroom + m.kosten_gas + m.kosten_vast) / Math.max(m.vandaag, 1) : null)]])}
+      ${sparkline(kosten, "var(--stroom)")}`,
+  };
 }
 
-let vorigeBreedte = window.innerWidth, wachtOpBreedte;
-window.addEventListener("resize", () => {
-  clearTimeout(wachtOpBreedte);
-  wachtOpBreedte = setTimeout(() => {
-    if (Math.abs(window.innerWidth - vorigeBreedte) < 30) return;
-    vorigeBreedte = window.innerWidth;
-    laad(); laadGezondheid();
-  }, 300);
-});
+async function laadPi() {
+  const g = await fetch("/api/gezondheid").then(x => x.json());
+  const c = g.controles, k = g.kort || {};
+  const slechtste = c.some(x => x.status === "fout") ? "fout" : c.some(x => x.status === "let_op") ? "let_op" : "ok";
+  const aandacht = c.filter(x => x.status === "fout" || x.status === "let_op").map(x => x.label);
+  const temps = g.historie.map(h => h[1]);
+  return {
+    rechts: veilig(g.naam),
+    html: `<div class="status-groot">${rondje(slechtste)}${STATUS[slechtste][1]}</div>
+      <div class="tegel-sub">${aandacht.length ? veilig(aandacht.join(", ")) : `${c.length} controles, geen problemen`}</div>
+      ${mini([["Temperatuur", k.temperatuur == null ? "–" : num(k.temperatuur) + " °C"],
+              ["Processor", k.processor == null ? "–" : k.processor + "%"],
+              ["Opslag vrij", num(k.opslag_vrij_gb, 1) + " GB"],
+              ["Updates", k.updates == null ? "–" : k.updates === 0 ? "Geen" : k.updates + " klaar"],
+              ["Aan sinds", k.aan_sinds || "–"],
+              ["Laatste meting", k.laatste_meting ? k.laatste_meting + " geleden" : "–"]])}
+      ${temps.filter(t => t != null).length > 1 ? sparkline(temps, "var(--gas)", "lijn") + `<div class="tegel-sub" style="font-size:11px">Temperatuur afgelopen 24 uur</div>` : ""}`,
+  };
+}
 
-laad(); laadLive(); laadVersie(); laadGezondheid();
-setInterval(laadGezondheid, 60 * 1000);
-setInterval(laad, 5 * 60 * 1000);
-setInterval(laadLive, 10 * 1000);
+function bouwTegels() {
+  $("tegels").innerHTML = TEGELS.map(t => `
+    <a class="tegel" href="${t.link}" id="tegel-${t.id}">
+      <div class="tegel-kop"><b>${t.titel}</b><span class="rechts"></span></div>
+      <div class="inhoud"><div class="tegel-sub" style="margin-top:12px">Laden...</div></div>
+      <div class="tegel-meer">${t.meer} ›</div>
+    </a>`).join("");
+  for (const t of TEGELS) {
+    const vul = async () => {
+      const tegel = $("tegel-" + t.id);
+      try {
+        const r = await t.laad();
+        tegel.querySelector(".rechts").innerHTML = r.rechts || "";
+        tegel.querySelector(".inhoud").innerHTML = r.html;
+      } catch (e) {
+        tegel.querySelector(".inhoud").innerHTML = `<div class="banner">Kan dit niet laden: ${veilig(e.message)}</div>`;
+      }
+    };
+    vul();
+    if (t.elke) setInterval(vul, t.elke * 1000);
+  }
+}
+
+function toonDatum() {
+  const nu = new Date();
+  $("datum").textContent = nu.toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"}) + " · " +
+    nu.toLocaleTimeString("nl-NL", {hour: "2-digit", minute: "2-digit"});
+}
+toonDatum(); setInterval(toonDatum, 30 * 1000);
+bouwTegels();
 </script>
 </body>
 </html>
