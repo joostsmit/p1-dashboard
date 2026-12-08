@@ -123,14 +123,15 @@ async function slaPlaatsOp(ev) {
 // ---------------------------------------------------------------- agenda
 async function laadAgenda() {
   const r = await fetch("/api/agenda").then(x => x.json());
-  if (r.geen_link) return {html: `<div class="tegel-sub" style="margin-top:10px">Plak hier de geheime iCal-link van je gezinsagenda.</div>
-    <form onsubmit="return slaAgendaOp(event)"><input name="link" placeholder="https://calendar.google.com/..." required style="flex:1;min-width:0">
+  if (r.geen_link) return {html: `<div class="tegel-sub" style="margin-top:10px">Plak hier de link van je gezinsagenda (Apple/iCloud of Google).</div>
+    <form onsubmit="return slaAgendaOp(event)"><input name="link" placeholder="webcal://... of https://..." required style="flex:1;min-width:0">
     <button class="primair" type="submit">Opslaan</button></form><div class="melding" id="melding-agenda"></div>
-    <details><summary>Waar vind ik die link?</summary><ol>
-      <li>Open Google Agenda op een computer (calendar.google.com).</li>
-      <li>Ga links met je muis op de gezinsagenda staan, klik op de drie puntjes ⋮ en kies <i>Instellingen en delen</i>.</li>
-      <li>Scroll naar <i>Agenda integreren</i> en kopieer het <i>Geheime adres in iCal-indeling</i>.</li></ol>
-      Deel die link met niemand: iedereen met de link kan je agenda lezen.</details>`};
+    <details><summary>Waar vind ik die link?</summary>
+      <b>Apple (iCloud)</b>, door de eigenaar van de agenda:<ol>
+      <li>iPhone: open Agenda → tik onderaan op <i>Agenda's</i> → tik op ⓘ naast de gezinsagenda.</li>
+      <li>Zet <i>Openbare agenda</i> aan en tik op <i>Deel link</i> → <i>Kopieer</i>.</li></ol>
+      <b>Google</b>: calendar.google.com → ⋮ naast de agenda → <i>Instellingen en delen</i> → <i>Geheim adres in iCal-indeling</i>.<br>
+      Deel die link met niemand: iedereen met de link kan de agenda lezen.</details>`};
   if (r.fout) throw new Error(r.fout);
   const vandaag = new Date(); vandaag.setHours(0, 0, 0, 0);
   const dagNaam = d => {

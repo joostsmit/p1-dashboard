@@ -1410,7 +1410,7 @@ def agenda():
 def zet_agenda_link(link):
     link = link.strip()
     if not link.startswith(("https://", "webcal://")):
-        raise ValueError("dit lijkt geen agenda-link: hij moet beginnen met https://")
+        raise ValueError("dit lijkt geen agenda-link: hij moet beginnen met webcal:// of https://")
     CFG["agenda_links"] = [link]
     with open(CONFIG_PAD, encoding="utf-8") as f:
         bestand = json.load(f)
