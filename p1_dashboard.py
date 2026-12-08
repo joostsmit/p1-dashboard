@@ -21,6 +21,7 @@ import math
 import os
 import random
 import shutil
+import socket
 import sqlite3
 import statistics
 import subprocess
@@ -85,6 +86,7 @@ def maak_tabellen(db):
 
 # ---------------------------------------------------------------- database: controleren, herstellen, back-ups
 db_lock = threading.Lock()
+CONTROLE = {"moment": None, "ok": None}  # laatste controle van de database
 HERSTEL = {}  # gevuld als de database bij het starten beschadigd bleek en is hersteld
 HERSTEL_MARKER = DB_PAD + ".herstellen"  # bestaat dit bestand, dan wordt de database bij de start hersteld
 BACKUP_PREFIX = DB_PAD[:-3] + ".backup-"
@@ -191,14 +193,16 @@ def herstel_database():
 
 
 def maak_backup():
-    """Eén back-up per dag; de laatste 7 blijven bewaard. Controleert de database eerst."""
+    """Controleert de database (elk uur) en maakt één back-up per dag; de laatste 7 blijven bewaard."""
     doel = BACKUP_PREFIX + f"{date.today().isoformat()}.db"
-    if DEMO or os.path.exists(doel):
-        return
     with db_lock:
-        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-            print("Database beschadigd gevonden bij de back-up: herstellen bij de herstart.", flush=True)
+        ok = db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        CONTROLE.update(moment=time.time(), ok=ok)
+        if not ok:
+            print("Database beschadigd gevonden bij de controle: herstellen bij de herstart.", flush=True)
             herstart(herstellen=True)
+            return
+        if DEMO or os.path.exists(doel):
             return
         tijdelijk = doel + ".tmp"
         b = sqlite3.connect(tijdelijk)
@@ -245,6 +249,7 @@ if os.path.exists(HERSTEL_MARKER):
     os.remove(HERSTEL_MARKER)
 db = sqlite3.connect(DB_PAD, check_same_thread=False)
 maak_tabellen(db)
+CONTROLE.update(moment=time.time(), ok=True)
 
 
 # ---------------------------------------------------------------- meter uitlezen
@@ -289,10 +294,13 @@ def opslaan_veel(rijen, bron):
 def verzamel_lus():
     while True:
         try:
-            imp, exp, gas, t1, t2 = stand_uit_data(lees_meter())
+            d = lees_meter()
+            imp, exp, gas, t1, t2 = stand_uit_data(d)
             opslaan(time.time(), imp, exp, gas, t1=t1, t2=t2)
+            METER.update(laatst_ok=time.time(), wifi=d.get("wifi_strength"), fout=None, fout_sinds=None)
             print(f"{datetime.now():%H:%M} opgeslagen: {imp:.3f} kWh, gas {gas}")
         except Exception as e:
+            METER.update(fout=str(e), fout_sinds=METER.get("fout_sinds") or time.time())
             print(f"{datetime.now():%H:%M} meter niet bereikbaar: {e}")
         time.sleep(CFG.get("meet_interval_seconden", 300))
 
@@ -804,6 +812,210 @@ def samenvatting(maand_param=None):
     }
 
 
+# ---------------------------------------------------------------- gezondheid van de Pi
+START_TIJD = time.time()
+METER = {"laatst_ok": None, "wifi": None, "fout": None, "fout_sinds": None}
+HISTORIE = []  # (tijd, temperatuur, belasting) elke 5 minuten, de laatste 24 uur
+_KERNEL = {"moment": 0, "waarde": None}
+
+
+def lees_bestand(pad):
+    try:
+        with open(pad, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def cpu_temp():
+    t = lees_bestand("/sys/class/thermal/thermal_zone0/temp")
+    try:
+        return round(int(t) / 1000, 1)
+    except (TypeError, ValueError):
+        return None
+
+
+def belasting():
+    """Gemiddelde belasting van de processor in procent (1 = 1 minuut, 15 = kwartier)."""
+    try:
+        een, _, vijftien = os.getloadavg()
+        kernen = os.cpu_count() or 1
+        return round(een / kernen * 100), round(vijftien / kernen * 100)
+    except OSError:
+        return None, None
+
+
+def throttled():
+    """Spanning/temperatuur-vlaggen van de Pi (zie 'vcgencmd get_throttled')."""
+    try:
+        r = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and "=" in r.stdout:
+            return int(r.stdout.split("=")[1].strip(), 16)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        return int(lees_bestand("/sys/devices/platform/soc/soc:firmware/get_throttled"), 16)
+    except (TypeError, ValueError):
+        return None
+
+
+def kernel_fouten():
+    """Foutmeldingen over de SD-kaart/opslag sinds het opstarten (elke 10 minuten opnieuw bekeken)."""
+    if time.time() - _KERNEL["moment"] < 600:
+        return _KERNEL["waarde"]
+    waarde = None
+    try:
+        r = subprocess.run(["journalctl", "-k", "-b", "-p", "err", "--no-pager", "-q", "-o", "short"],
+                           capture_output=True, text=True, timeout=20)
+        if r.returncode == 0 and "permission" not in r.stderr.lower() and "not seeing" not in r.stderr.lower():
+            woorden = ("mmc", "i/o error", "ext4-fs error", "buffer i/o", "read-only")
+            regels = [l for l in r.stdout.splitlines() if any(w in l.lower() for w in woorden)]
+            waarde = {"aantal": len(regels), "laatste": regels[-1][:220] if regels else None}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _KERNEL.update(moment=time.time(), waarde=waarde)
+    return waarde
+
+
+def alleen_lezen():
+    for regel in (lees_bestand("/proc/mounts") or "").splitlines():
+        delen = regel.split()
+        if len(delen) > 3 and delen[1] == "/":
+            return "ro" in delen[3].split(",")
+    return False
+
+
+def geheugen():
+    info = {}
+    for regel in (lees_bestand("/proc/meminfo") or "").splitlines():
+        naam, _, rest = regel.partition(":")
+        info[naam] = int(rest.split()[0]) if rest.split() else 0
+    if "MemTotal" not in info:
+        return None, None
+    return info.get("MemAvailable", 0) // 1024, info["MemTotal"] // 1024
+
+
+def wifi_pi():
+    """Signaal van de wifi van de Pi in dBm (None = geen wifi, bijvoorbeeld een kabel)."""
+    for regel in (lees_bestand("/proc/net/wireless") or "").splitlines()[2:]:
+        delen = regel.split()
+        try:
+            return int(float(delen[3]))
+        except (IndexError, ValueError):
+            pass
+    return None
+
+
+def duur(sec):
+    sec = int(sec)
+    d, u, m = sec // 86400, sec % 86400 // 3600, sec % 3600 // 60
+    if d:
+        return f"{d} {'dag' if d == 1 else 'dagen'} {u} uur"
+    if u:
+        return f"{u} uur {m} min"
+    return f"{m} min"
+
+
+def gezondheid_lus():
+    while True:
+        HISTORIE.append((int(time.time()), cpu_temp(), belasting()[0]))
+        del HISTORIE[:-288]
+        time.sleep(300)
+
+
+def gezondheid():
+    controles = []
+
+    def voeg(label, waarde, extra, status):
+        controles.append({"label": label, "waarde": waarde, "extra": extra, "status": status})
+
+    temp = cpu_temp()
+    if temp is not None:
+        hoogste = max([h[1] for h in HISTORIE if h[1] is not None] + [temp])
+        voeg("Temperatuur", f"{temp:.0f} °C".replace(".", ","), f"hoogste afgelopen 24 uur: {hoogste:.0f} °C",
+             "fout" if temp >= 80 else "let_op" if temp >= 70 else "ok")
+
+    t = throttled()
+    if t is not None:
+        if t & 0x1:
+            voeg("Voeding", "Spanning te laag", "nu op dit moment: de voeding is te zwak", "fout")
+        elif t & 0x10000:
+            voeg("Voeding", "Spanning was te laag", "sinds het opstarten; gebruik een goede (officiële) voeding", "let_op")
+        elif t & 0x6:
+            voeg("Voeding", "Afgeremd", "de Pi werkt nu langzamer (te warm of te weinig stroom)", "let_op")
+        elif t & 0xE0000:
+            voeg("Voeding", "Is afgeremd geweest", "sinds het opstarten (te warm of te weinig stroom)", "let_op")
+        else:
+            voeg("Voeding", "Goed", "geen spanningsproblemen sinds het opstarten", "ok")
+
+    k = kernel_fouten()
+    if alleen_lezen():
+        voeg("SD-kaart", "Alleen-lezen!", "de Pi kan niets meer opslaan: de SD-kaart is waarschijnlijk stuk", "fout")
+    elif k is None:
+        voeg("SD-kaart", "Onbekend", "foutmeldingen kunnen niet gelezen worden", "onbekend")
+    elif k["aantal"]:
+        voeg("SD-kaart", f"{k['aantal']} {'foutmelding' if k['aantal'] == 1 else 'foutmeldingen'}", k["laatste"], "let_op")
+    else:
+        voeg("SD-kaart", "Geen fouten", "sinds het opstarten", "ok")
+
+    schijf = shutil.disk_usage(MAP)
+    vrij = schijf.free / schijf.total * 100
+    voeg("Opslag", f"{schijf.free / 1e9:.1f} GB vrij".replace(".", ","), f"{100 - vrij:.0f}% van {schijf.total / 1e9:.0f} GB gebruikt",
+         "fout" if vrij < 5 else "let_op" if vrij < 10 else "ok")
+
+    beschikbaar, totaal = geheugen()
+    if totaal:
+        voeg("Geheugen", f"{beschikbaar} MB vrij", f"van {totaal} MB", "let_op" if beschikbaar / totaal < 0.1 else "ok")
+
+    nu, kwartier = belasting()
+    if nu is not None:
+        voeg("Processor", f"{nu}% bezig", f"gemiddeld afgelopen kwartier: {kwartier}%", "let_op" if kwartier > 100 else "ok")
+
+    opgestart = lees_bestand("/proc/uptime")
+    voeg("Aan sinds", duur(float(opgestart.split()[0])) if opgestart else "–", f"dashboard draait {duur(time.time() - START_TIJD)}", "ok")
+
+    grootte = os.path.getsize(DB_PAD) / 1e6
+    if CONTROLE["ok"] is False:
+        voeg("Database", "Beschadigd", "wordt bij de herstart hersteld", "fout")
+    elif HERSTEL:
+        voeg("Database", "Hersteld", f"op {HERSTEL['moment'].replace('T', ' ')}; {grootte:.1f} MB".replace(".", ","), "let_op")
+    else:
+        gecontroleerd = datetime.fromtimestamp(CONTROLE["moment"]).strftime("%H:%M") if CONTROLE["moment"] else "–"
+        voeg("Database", "Gezond", f"{grootte:.1f} MB · gecontroleerd om {gecontroleerd}".replace(".", ","), "ok")
+
+    lijst = backups()
+    if DEMO:
+        pass
+    elif not lijst:
+        voeg("Back-up", "Nog geen", "de eerste wordt binnen een uur gemaakt", "let_op")
+    else:
+        dag = date.fromisoformat(os.path.basename(lijst[0])[len(os.path.basename(BACKUP_PREFIX)):-3])
+        oud = (date.today() - dag).days
+        voeg("Back-up", "Vandaag" if oud == 0 else "Gisteren" if oud == 1 else f"{oud} dagen oud",
+             f"{len(lijst)} {'back-up' if len(lijst) == 1 else 'back-ups'} bewaard", "let_op" if oud > 1 else "ok")
+
+    if not DEMO:
+        wifi = f" · wifi meter {METER['wifi']:.0f}%" if METER.get("wifi") is not None else ""
+        if METER["laatst_ok"] is None:
+            voeg("P1-meter", "Nog geen meting", (METER["fout"] or "even geduld")[:120], "let_op" if METER["fout"] else "onbekend")
+        else:
+            geleden = time.time() - METER["laatst_ok"]
+            status = "ok" if geleden < 15 * 60 else "let_op" if geleden < 3600 else "fout"
+            voeg("P1-meter", "Bereikbaar" if status == "ok" else "Niet bereikbaar",
+                 f"laatste meting {duur(geleden)} geleden{wifi}", status)
+
+    signaal = wifi_pi()
+    if signaal is not None:
+        voeg("Wifi van de Pi", f"{signaal} dBm", "zwak" if signaal < -75 else "redelijk" if signaal < -65 else "goed",
+             "let_op" if signaal < -75 else "ok")
+
+    model = (lees_bestand("/proc/device-tree/model") or "").replace("\x00", "")
+    os_naam = next((r.split("=", 1)[1].strip('"') for r in (lees_bestand("/etc/os-release") or "").splitlines()
+                    if r.startswith("PRETTY_NAME=")), "")
+    return {"naam": socket.gethostname(), "model": model, "os": os_naam, "python": sys.version.split()[0],
+            "controles": controles, "historie": HISTORIE}
+
+
 # ---------------------------------------------------------------- bijwerken via GitHub
 def git(*args):
     r = subprocess.run(["git", *args], cwd=MAP, capture_output=True, text=True, timeout=60)
@@ -886,6 +1098,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(live())
         elif url.path == "/api/versie":
             self.json(versie())
+        elif url.path == "/api/gezondheid":
+            self.json(gezondheid())
         else:
             self.stuur(404, "text/plain", b"Niet gevonden")
 
@@ -958,6 +1172,7 @@ if __name__ == "__main__":
     else:
         threading.Thread(target=verzamel_lus, daemon=True).start()
         threading.Thread(target=backup_lus, daemon=True).start()
+    threading.Thread(target=gezondheid_lus, daemon=True).start()
     poort = CFG.get("poort", 8080)
     print(f"Dashboard draait op http://localhost:{poort}  (stoppen: Ctrl+C)")
     ThreadingHTTPServer(("0.0.0.0", poort), Handler).serve_forever()

@@ -10,7 +10,7 @@
     --bg: #f5f5f3; --surface: #ffffff; --border: #e4e4e0;
     --text: #191919; --text2: #666666; --grid: #ececea;
     --stroom: #257de0; --gas: #f47230; --vast: #a3a3a3; --termijn: #666666;
-    --good: #008a17; --bad: #d03b3b; --banner: #fff3cd; --banner-text: #5c4400;
+    --good: #008a17; --bad: #d03b3b; --warn: #c98500; --banner: #fff3cd; --banner-text: #5c4400;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -18,7 +18,7 @@
       --bg: #111111; --surface: #191919; --border: #2c2c2c;
       --text: #efefef; --text2: #9c9c9c; --grid: #262626;
       --stroom: #338ced; --gas: #e76624; --vast: #5e5e5e; --termijn: #9c9c9c;
-      --good: #0aac23; --bad: #eb6263; --banner: #3a3015; --banner-text: #f3dfa0;
+      --good: #0aac23; --bad: #eb6263; --warn: #fab219; --banner: #3a3015; --banner-text: #f3dfa0;
     }
   }
   * { box-sizing: border-box; }
@@ -62,6 +62,9 @@
   details { margin-top: 12px; font-size: 13px; color: var(--text2); }
   summary { cursor: pointer; }
   ol { padding-left: 20px; margin: 6px 0; }
+  .pi-status { font-size: 13px; color: var(--text2); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .rond { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  .tile .extra.lang { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -71,7 +74,7 @@
       <h1>Energie Dashboard</h1>
       <div class="sub" id="bijgewerkt"></div>
     </div>
-    <div class="live">Nu: <b id="live">–</b></div>
+    <div style="text-align:right"><div class="live">Nu: <b id="live">–</b></div><a class="pi-status" id="pi-status" href="#gezondheid"></a></div>
   </header>
   <div id="banner"></div>
 
@@ -169,6 +172,16 @@
     <div class="melding" id="melding-csv"></div>
     <button id="wis-csv" style="display:none;margin-top:8px">Alle ingelezen CSV-gegevens wissen</button>
     <div id="lijst-standen" style="margin-top:12px"></div>
+  </div>
+
+  <h2 id="gezondheid">Gezondheid van de Pi</h2>
+  <div class="sub" id="pi-info"></div>
+  <div id="pi-samenvatting"></div>
+  <div class="tiles" id="tiles-pi" style="margin-top:12px"></div>
+  <div class="card">
+    <h3>Temperatuur en processor, afgelopen 24 uur</h3>
+    <div class="legend"><span><i class="dot" style="background:var(--gas)"></i>Temperatuur (°C)</span><span><i class="dot" style="background:var(--stroom)"></i>Processor bezig (%)</span></div>
+    <div id="chart-pi"></div>
   </div>
 
   <details>
@@ -567,7 +580,63 @@ async function laadLive() {
   } catch (e) {}
 }
 
-laad(); laadLive(); laadVersie();
+
+// ---------------------------------------------------------------- gezondheid van de Pi
+const STATUS = {ok: ["var(--good)", "In orde"], let_op: ["var(--warn)", "Let op"], fout: ["var(--bad)", "Probleem"], onbekend: ["var(--vast)", "Onbekend"]};
+const veilig = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const rondje = st => `<i class="rond" style="background:${STATUS[st][0]}"></i>`;
+
+function piGrafiek(container, historie) {
+  const punten = historie.filter(h => h[1] != null || h[2] != null);
+  if (punten.length < 2) { container.innerHTML = `<div class="sub" style="padding:20px 0">Wordt elke 5 minuten bijgehouden; na een herstart begint de grafiek opnieuw.</div>`; return; }
+  const W = 1040, H = 200, L = 40, R = 40, T = 10, B = 24;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
+  const t0 = punten[0][0], t1 = Math.max(punten[punten.length - 1][0], t0 + 3600);
+  const x = t => L + (W - L - R) * (t - t0) / (t1 - t0);
+  const y = v => T + (H - T - B) * (1 - Math.min(v, 100) / 100);
+  for (let v = 0; v <= 100; v += 25) {
+    el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--grid)"}, svg);
+    el("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}, svg).textContent = v;
+  }
+  const uur = 3600, eerste = Math.ceil(t0 / uur) * uur, stap = (t1 - t0) > 12 * uur ? 3 * uur : uur;
+  for (let t = eerste; t <= t1; t += uur) {
+    const d = new Date(t * 1000);
+    if ((d.getHours() * uur) % stap === 0) el("text", {x: x(t), y: H - 8, "text-anchor": "middle"}, svg).textContent = String(d.getHours()).padStart(2, "0") + ":00";
+  }
+  el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
+  [[1, "var(--gas)"], [2, "var(--stroom)"]].forEach(([i, kleur]) => {
+    const p = punten.filter(h => h[i] != null);
+    if (p.length) el("path", {d: "M" + p.map(h => `${x(h[0])},${y(h[i])}`).join(" L"), fill: "none", stroke: kleur, "stroke-width": 2, "stroke-linejoin": "round"}, svg);
+  });
+  const cross = el("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-opacity": 0}, svg);
+  const hit = el("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"}, svg);
+  hit.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect(), t = t0 + (t1 - t0) * ((ev.clientX - r.left) / r.width * W - L) / (W - L - R);
+    const h = punten.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
+    cross.setAttribute("x1", x(h[0])); cross.setAttribute("x2", x(h[0])); cross.setAttribute("stroke-opacity", .5);
+    toonTip(ev, `${new Date(h[0] * 1000).toLocaleTimeString("nl-NL", {hour: "2-digit", minute: "2-digit"})}<br>Temperatuur: <b>${h[1] == null ? "–" : num(h[1], 1) + " °C"}</b><br>Processor: <b>${h[2] == null ? "–" : h[2] + "%"}</b>`);
+  });
+  hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
+  container.replaceChildren(svg);
+}
+
+async function laadGezondheid() {
+  let g;
+  try { g = await (await fetch("/api/gezondheid")).json(); } catch (e) { return; }
+  const c = g.controles;
+  const slechtste = c.some(k => k.status === "fout") ? "fout" : c.some(k => k.status === "let_op") ? "let_op" : "ok";
+  const aandacht = c.filter(k => k.status === "fout" || k.status === "let_op");
+  $("pi-status").innerHTML = `${rondje(slechtste)} ${veilig(g.naam)}: ${slechtste === "ok" ? "alles in orde" : (slechtste === "fout" ? "probleem" : "let op") + " – " + aandacht.map(k => k.label).join(", ")}`;
+  $("pi-info").textContent = [g.naam, g.model, g.os, "Python " + g.python].filter(Boolean).join(" · ");
+  $("pi-samenvatting").innerHTML = slechtste === "ok" ? ""
+    : `<div class="banner">${aandacht.map(k => `<b>${k.label}:</b> ${veilig(k.waarde)}${k.extra ? " — " + veilig(k.extra) : ""}`).join("<br>")}</div>`;
+  $("tiles-pi").innerHTML = c.map(k =>
+    `<div class="tile"><div class="label">${rondje(k.status)}${k.label}</div><div class="val" style="font-size:20px">${veilig(k.waarde)}</div><div class="extra lang">${k.extra ? veilig(k.extra) : "&nbsp;"}</div></div>`).join("");
+  piGrafiek($("chart-pi"), g.historie);
+}
+
+laad(); laadLive(); laadVersie(); laadGezondheid();
+setInterval(laadGezondheid, 60 * 1000);
 setInterval(laad, 5 * 60 * 1000);
 setInterval(laadLive, 10 * 1000);
 </script>

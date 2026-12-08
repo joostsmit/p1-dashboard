@@ -73,6 +73,11 @@ Raakt de database beschadigd (bijvoorbeeld door een stroomstoring of een slechte
 dashboard zichzelf bij de start: het redt wat nog leesbaar is en vult aan uit de nieuwste back-up.
 Het beschadigde bestand blijft staan als `p1_data.kapot-....db`. Mist er daarna iets, lees dan de HomeWizard-exports opnieuw in.
 
+## Gezondheid van de Pi
+
+Onderaan het dashboard staat hoe het met de Pi gaat: temperatuur, voeding (te lage spanning), foutmeldingen van de SD-kaart,
+vrije opslag, geheugen, database, back-up en of de P1-meter bereikbaar is. Bovenaan rechts zie je in één oogopslag of alles in orde is.
+
 ## Handige commando's op de Pi
 
 - Kijken of het draait: `sudo systemctl status p1-dashboard`
