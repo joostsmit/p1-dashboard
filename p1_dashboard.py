@@ -45,43 +45,206 @@ if not os.path.exists(CONFIG_PAD):
 with open(CONFIG_PAD, encoding="utf-8") as f:
     CFG = json.load(f)
 
+def maak_tabellen(db):
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS standen (
+            ts INTEGER PRIMARY KEY,   -- unix tijd (seconden)
+            import_kwh REAL,          -- totaal stroom afgenomen
+            export_kwh REAL,          -- totaal stroom teruggeleverd
+            gas_m3 REAL               -- totaal gas (leeg als er geen gasmeter is)
+        )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS tarieven (
+            vanaf TEXT PRIMARY KEY,   -- datum JJJJ-MM-DD, geldt tot de volgende periode
+            stroom REAL,              -- prijs per kWh
+            gas REAL,                 -- prijs per m3
+            vast REAL,                -- vaste kosten per maand (vastrecht + netbeheer - vermindering energiebelasting)
+            termijn REAL              -- termijnbedrag per maand
+        )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS facturen (
+            maand TEXT PRIMARY KEY,   -- JJJJ-MM
+            stroom REAL,              -- kWh volgens de factuur
+            gas REAL                  -- m3 volgens de factuur
+        )"""
+    )
+    if "afronden" not in [r[1] for r in db.execute("PRAGMA table_info(tarieven)")]:
+        # 1 = rekenen met hele kWh/m³ per telwerk, zoals de meeste leveranciers op de factuur
+        db.execute("ALTER TABLE tarieven ADD COLUMN afronden INTEGER DEFAULT 1")
+    _kolommen = [r[1] for r in db.execute("PRAGMA table_info(standen)")]
+    if "bron" not in _kolommen:
+        db.execute("ALTER TABLE standen ADD COLUMN bron TEXT DEFAULT 'meter'")  # meter / handmatig / csv
+    if "import_t1" not in _kolommen:
+        # telwerken apart (T1 = dal/laag, T2 = normaal/hoog): nodig om af te ronden zoals de leverancier
+        db.execute("ALTER TABLE standen ADD COLUMN import_t1 REAL")
+        db.execute("ALTER TABLE standen ADD COLUMN import_t2 REAL")
+    db.commit()
+
+
+# ---------------------------------------------------------------- database: controleren, herstellen, back-ups
 db_lock = threading.Lock()
+HERSTEL = {}  # gevuld als de database bij het starten beschadigd bleek en is hersteld
+HERSTEL_MARKER = DB_PAD + ".herstellen"  # bestaat dit bestand, dan wordt de database bij de start hersteld
+BACKUP_PREFIX = DB_PAD[:-3] + ".backup-"
+BACKUPS_BEWAREN = 7
+
+
+def db_gezond(pad):
+    try:
+        c = sqlite3.connect(pad)
+        try:
+            return c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        finally:
+            c.close()
+    except sqlite3.DatabaseError:
+        return False
+
+
+def backups():
+    """Alle back-ups, nieuwste eerst."""
+    map_, naam = os.path.split(BACKUP_PREFIX)
+    return sorted((os.path.join(map_, f) for f in os.listdir(map_) if f.startswith(naam) and f.endswith(".db")), reverse=True)
+
+
+def red_rijen(bron, doel):
+    """Kopieer alles wat nog leesbaar is uit database 'bron' naar 'doel' (bestaande rijen blijven staan).
+    Geeft het aantal toegevoegde standen terug."""
+    try:
+        oud = sqlite3.connect(bron)
+    except sqlite3.DatabaseError:
+        return 0
+    voor = doel.execute("SELECT COUNT(*) FROM standen").fetchone()[0]
+
+    def kopieer(tabel, rijen, kolommen):
+        if rijen:
+            doel.executemany(f"INSERT OR IGNORE INTO {tabel} ({','.join(kolommen)}) VALUES ({','.join('?' * len(kolommen))})", rijen)
+
+    pogingen = [0]
+
+    def lees_bereik(kolommen, lo, hi):
+        # standen in stukken lezen: een kapot stuk wordt steeds kleiner gemaakt, de rest blijft bruikbaar
+        pogingen[0] += 1
+        try:
+            return oud.execute(f"SELECT {','.join(kolommen)} FROM standen WHERE ts BETWEEN ? AND ?", (lo, hi)).fetchall()
+        except sqlite3.DatabaseError:
+            if hi - lo < 3600 or pogingen[0] > 5000:
+                return []
+            m = (lo + hi) // 2
+            return lees_bereik(kolommen, lo, m) + lees_bereik(kolommen, m + 1, hi)
+
+    try:
+        for tabel in ("tarieven", "facturen", "standen"):
+            try:
+                kolommen = [k[0] for k in oud.execute(f"SELECT * FROM {tabel} LIMIT 0").description]
+                bekend = [r[1] for r in doel.execute(f"PRAGMA table_info({tabel})")]
+                kolommen = [k for k in kolommen if k in bekend]
+                if tabel == "standen":
+                    kopieer(tabel, lees_bereik(kolommen, 0, 2**32), kolommen)
+                else:
+                    kopieer(tabel, oud.execute(f"SELECT {','.join(kolommen)} FROM {tabel}").fetchall(), kolommen)
+            except sqlite3.DatabaseError as e:
+                print(f"  {tabel} uit {os.path.basename(bron)} niet leesbaar: {e}")
+    finally:
+        oud.close()
+    doel.commit()
+    return doel.execute("SELECT COUNT(*) FROM standen").fetchone()[0] - voor
+
+
+def herstel_database():
+    """Zet de beschadigde database opzij en bouw een nieuwe op uit wat nog leesbaar is, aangevuld met de nieuwste back-up."""
+    kapot = DB_PAD[:-3] + f".kapot-{datetime.now():%Y%m%d-%H%M%S}.db"
+    for ext in ("", "-journal", "-wal", "-shm"):
+        if os.path.exists(DB_PAD + ext):
+            os.replace(DB_PAD + ext, kapot + ext)
+    print(f"Database beschadigd: opzij gezet als {os.path.basename(kapot)}, nu herstellen...", flush=True)
+    nieuw = sqlite3.connect(DB_PAD)
+    maak_tabellen(nieuw)
+    gered = red_rijen(kapot, nieuw)
+    if shutil.which("sqlite3"):
+        # de sqlite3-tool (indien geïnstalleerd) kan vaak nog meer redden
+        tijdelijk = kapot[:-3] + ".gered.db"
+        try:
+            r = subprocess.run(["sqlite3", kapot, ".recover"], capture_output=True, text=True, timeout=600)
+            if r.returncode == 0 and r.stdout:
+                c = sqlite3.connect(tijdelijk)
+                c.executescript(r.stdout)
+                c.close()
+                gered += red_rijen(tijdelijk, nieuw)
+        except Exception as e:
+            print(f"  sqlite3 .recover lukte niet: {e}")
+        finally:
+            if os.path.exists(tijdelijk):
+                os.remove(tijdelijk)
+    uit_backup, backup = 0, None
+    for b in backups():
+        if db_gezond(b):
+            backup = os.path.basename(b)
+            uit_backup = red_rijen(b, nieuw)
+            break
+    totaal = nieuw.execute("SELECT COUNT(*) FROM standen").fetchone()[0]
+    nieuw.close()
+    HERSTEL.update({"moment": datetime.now().isoformat(timespec="minutes"), "kapot": os.path.basename(kapot),
+                    "gered": gered, "backup": backup, "uit_backup": uit_backup, "totaal": totaal})
+    print(f"Hersteld: {gered} standen gered, {uit_backup} aangevuld uit back-up {backup}, totaal {totaal}.", flush=True)
+
+
+def maak_backup():
+    """Eén back-up per dag; de laatste 7 blijven bewaard. Controleert de database eerst."""
+    doel = BACKUP_PREFIX + f"{date.today().isoformat()}.db"
+    if DEMO or os.path.exists(doel):
+        return
+    with db_lock:
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            print("Database beschadigd gevonden bij de back-up: herstellen bij de herstart.", flush=True)
+            herstart(herstellen=True)
+            return
+        tijdelijk = doel + ".tmp"
+        b = sqlite3.connect(tijdelijk)
+        db.backup(b)
+        b.close()
+        os.replace(tijdelijk, doel)
+    for oud in backups()[BACKUPS_BEWAREN:]:
+        os.remove(oud)
+    print(f"Back-up gemaakt: {os.path.basename(doel)}", flush=True)
+
+
+def backup_lus():
+    while True:
+        try:
+            maak_backup()
+        except Exception as e:
+            print(f"Back-up mislukt: {e}", flush=True)
+        time.sleep(3600)
+
+
+def herstart(herstellen=False):
+    """Stop netjes over 1 seconde; systemd start het dashboard dan opnieuw."""
+    if herstellen:
+        open(HERSTEL_MARKER, "w").close()
+
+    def stop():
+        if db_lock.acquire(timeout=30):
+            try:
+                db.close()
+            except Exception:
+                pass
+        os._exit(0)
+
+    threading.Timer(1.0, stop).start()
+
+
+def is_kapot(e):
+    return isinstance(e, sqlite3.DatabaseError) and ("malformed" in str(e) or "not a database" in str(e))
+
+
+if os.path.exists(DB_PAD) and (os.path.exists(HERSTEL_MARKER) or not db_gezond(DB_PAD)):
+    herstel_database()
+if os.path.exists(HERSTEL_MARKER):
+    os.remove(HERSTEL_MARKER)
 db = sqlite3.connect(DB_PAD, check_same_thread=False)
-db.execute(
-    """CREATE TABLE IF NOT EXISTS standen (
-        ts INTEGER PRIMARY KEY,   -- unix tijd (seconden)
-        import_kwh REAL,          -- totaal stroom afgenomen
-        export_kwh REAL,          -- totaal stroom teruggeleverd
-        gas_m3 REAL               -- totaal gas (leeg als er geen gasmeter is)
-    )"""
-)
-db.execute(
-    """CREATE TABLE IF NOT EXISTS tarieven (
-        vanaf TEXT PRIMARY KEY,   -- datum JJJJ-MM-DD, geldt tot de volgende periode
-        stroom REAL,              -- prijs per kWh
-        gas REAL,                 -- prijs per m3
-        vast REAL,                -- vaste kosten per maand (vastrecht + netbeheer - vermindering energiebelasting)
-        termijn REAL              -- termijnbedrag per maand
-    )"""
-)
-db.execute(
-    """CREATE TABLE IF NOT EXISTS facturen (
-        maand TEXT PRIMARY KEY,   -- JJJJ-MM
-        stroom REAL,              -- kWh volgens de factuur
-        gas REAL                  -- m3 volgens de factuur
-    )"""
-)
-if "afronden" not in [r[1] for r in db.execute("PRAGMA table_info(tarieven)")]:
-    # 1 = rekenen met hele kWh/m³ per telwerk, zoals de meeste leveranciers op de factuur
-    db.execute("ALTER TABLE tarieven ADD COLUMN afronden INTEGER DEFAULT 1")
-_kolommen = [r[1] for r in db.execute("PRAGMA table_info(standen)")]
-if "bron" not in _kolommen:
-    db.execute("ALTER TABLE standen ADD COLUMN bron TEXT DEFAULT 'meter'")  # meter / handmatig / csv
-if "import_t1" not in _kolommen:
-    # telwerken apart (T1 = dal/laag, T2 = normaal/hoog): nodig om af te ronden zoals de leverancier
-    db.execute("ALTER TABLE standen ADD COLUMN import_t1 REAL")
-    db.execute("ALTER TABLE standen ADD COLUMN import_t2 REAL")
-db.commit()
+maak_tabellen(db)
 
 
 # ---------------------------------------------------------------- meter uitlezen
@@ -623,6 +786,7 @@ def samenvatting(maand_param=None):
 
     return {
         "demo": DEMO,
+        "herstel": HERSTEL or None,
         "heeft_gas": bool(data[3][0]),
         "eerste_meting": datetime.fromtimestamp(eerste).isoformat() if eerste else None,
         "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste else None,
@@ -664,8 +828,7 @@ def bijwerken():
         return {"bijgewerkt": False}
     git("reset", "-q", "--hard", "origin/main")  # config.json en de database staan niet in git en blijven staan
     print("Bijgewerkt naar nieuwe versie, herstarten...")
-    # stop over 1 seconde; systemd start het dashboard dan opnieuw met de nieuwe code
-    threading.Timer(1.0, lambda: os._exit(0)).start()
+    herstart()  # systemd start het dashboard opnieuw met de nieuwe code
     return {"bijgewerkt": True, "wijzigingen": nieuw.splitlines()}
 
 
@@ -697,8 +860,12 @@ class Handler(BaseHTTPRequestHandler):
             # fout niet laten wegvallen: in het logboek zetten en aan het dashboard laten zien
             details = traceback.format_exc()
             print(f"Fout bij {self.path}:\n{details}", flush=True)
+            fout = f"{type(e).__name__}: {e}"
+            if is_kapot(e):
+                herstart(herstellen=True)
+                fout = "De database is beschadigd. Het dashboard herstelt zichzelf en start opnieuw: ververs de pagina over een minuut."
             try:
-                self.json({"fout": f"{type(e).__name__}: {e}", "details": details}, 500)
+                self.json({"fout": fout, "details": details}, 500)
             except Exception:
                 pass
 
@@ -750,6 +917,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.stuur(404, "text/plain", b"Niet gevonden")
         except Exception as e:
             print(f"Fout bij {url.path}: {e}")
+            if is_kapot(e):
+                herstart(herstellen=True)
             self.json({"ok": False, "fout": str(e)}, 400)
 
     def do_DELETE(self):
@@ -788,6 +957,7 @@ if __name__ == "__main__":
         maak_demo_data()
     else:
         threading.Thread(target=verzamel_lus, daemon=True).start()
+        threading.Thread(target=backup_lus, daemon=True).start()
     poort = CFG.get("poort", 8080)
     print(f"Dashboard draait op http://localhost:{poort}  (stoppen: Ctrl+C)")
     ThreadingHTTPServer(("0.0.0.0", poort), Handler).serve_forever()

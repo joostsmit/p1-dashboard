@@ -66,6 +66,13 @@ Bij gas rekenen sommige leveranciers ook nog om (bijvoorbeeld voor temperatuur),
 afwijkt van wat de P1-meter meet. Vul daarom onder **Verbruik volgens je facturen** per maand de kWh en m³ van je factuur in:
 die maand rekent het dashboard dan precies zoals de factuur.
 
+## Back-ups en herstel
+
+Het dashboard maakt elke dag een back-up (`p1_data.backup-JJJJ-MM-DD.db`, de laatste 7 blijven staan).
+Raakt de database beschadigd (bijvoorbeeld door een stroomstoring of een slechte SD-kaart), dan herstelt het
+dashboard zichzelf bij de start: het redt wat nog leesbaar is en vult aan uit de nieuwste back-up.
+Het beschadigde bestand blijft staan als `p1_data.kapot-....db`. Mist er daarna iets, lees dan de HomeWizard-exports opnieuw in.
+
 ## Handige commando's op de Pi
 
 - Kijken of het draait: `sudo systemctl status p1-dashboard`

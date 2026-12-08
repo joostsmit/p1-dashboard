@@ -352,6 +352,12 @@ async function laad() {
   let banner = "";
   if (s.demo) banner += `<div class="banner">Demo-modus: dit zijn verzonnen gegevens om te laten zien hoe het werkt.</div>`;
   else if (!s.eerste_meting) banner += `<div class="banner">Nog geen metingen. Klopt het IP-adres in config.json? De eerste gegevens komen binnen een paar minuten.</div>`;
+  const h = s.herstel;
+  if (h && Date.now() - new Date(h.moment) < 7 * 864e5) {
+    banner += `<div class="banner"><b>De database was beschadigd en is op ${new Date(h.moment).toLocaleString("nl-NL", { dateStyle: "long", timeStyle: "short" })} hersteld.</b>
+      ${num(h.gered, 0)} metingen gered${h.uit_backup ? `, ${num(h.uit_backup, 0)} aangevuld uit de back-up` : ""}; nu ${num(h.totaal, 0)} metingen in totaal.
+      Mist er iets? Lees de HomeWizard-exports opnieuw in (onderaan). Het oude bestand staat nog op de Pi als <code>${h.kapot}</code>.</div>`;
+  }
   $("banner").innerHTML = banner;
 
   // --- gisteren
