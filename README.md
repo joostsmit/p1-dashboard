@@ -65,6 +65,7 @@ Leveranciers rekenen met hele kWh per telwerk en hele m³ (zet **Afronden** aan 
 Bij gas rekenen sommige leveranciers ook nog om (bijvoorbeeld voor temperatuur), waardoor de factuur een paar procent
 afwijkt van wat de P1-meter meet. Vul daarom onder **Verbruik volgens je facturen** per maand de kWh en m³ van je factuur in:
 die maand rekent het dashboard dan precies zoals de factuur.
+Meerdere maanden tegelijk kan ook als CSV (kolommen: `maand,stroom,gas`, bijvoorbeeld `2026-10,397,71`).
 
 ## Back-ups en herstel
 

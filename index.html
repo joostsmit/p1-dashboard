@@ -162,7 +162,7 @@
       <ol>
         <li>HomeWizard Energy app → Instellingen → Grafieken → kies je P1 meter → <i>Exporteer grafiekdata</i>.</li>
         <li>Kies een periode en <b>per kwartier</b> (of per uur/dag). Doe dit voor stroom en ook voor gas.</li>
-        <li>Kies de bestanden hieronder. Meerdere bestanden tegelijk mag, ook een tarievenbestand.</li>
+        <li>Kies de bestanden hieronder. Meerdere bestanden tegelijk mag, ook een tarieven- of facturenbestand.</li>
       </ol>
     </div>
     <form id="form-csv">
@@ -531,6 +531,7 @@ $("form-csv").onsubmit = async ev => {
       try { r = JSON.parse(tekst); } catch (e) { r = {ok: false, fout: `onverwacht antwoord van de server (${antwoord.status}): ${tekst.slice(0, 120)}`}; }
       regels.push(r.ok
         ? (r.tarieven ? `<span class="good">${b.name}: ${r.aantal} tariefperiodes ingelezen.</span>`
+          : r.facturen ? `<span class="good">${b.name}: ${r.aantal} ${r.aantal === 1 ? "factuur" : "facturen"} ingelezen (${r.van} t/m ${r.tot}).</span>`
                     : `<span class="good">${b.name}: ${r.aantal} standen ingelezen (${r.van} t/m ${r.tot}).</span>`)
           + (r.overgeslagen ? `<br><span class="sub">${r.overgeslagen} regels overgeslagen, bijv.: ${r.eerste_fout}</span>` : "")
           + Object.entries(r.soort || {}).map(([k, v]) => `<br><span class="sub">${k}: ${v}</span>`).join("")

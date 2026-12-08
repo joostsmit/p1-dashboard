@@ -354,6 +354,9 @@ def importeer_csv(tekst):
     if any("vanaf" in k for k in kop):
         komma = scheiding == ";" and any("," in c for r in data for c in r)
         return importeer_tarieven(data, kop, komma)
+    if kop and kop[0].startswith("maand"):
+        komma = scheiding == ";" and any("," in c for r in data for c in r)
+        return importeer_facturen(data, kop, komma)
 
     tijd_kol = next((i for i, k in enumerate(kop) if any(w in k for w in ("time", "tijd", "date", "datum"))), 0)
     kolommen = {
@@ -520,6 +523,24 @@ def importeer_tarieven(rijen, kop, komma):
         n += 1
     return {"aantal": n, "van": rijen[0][i_vanaf], "tot": rijen[-1][i_vanaf], "soort": {"tarieven": "tariefperiodes"},
             "overgeslagen": 0, "eerste_fout": None, "tarieven": True}
+
+
+def importeer_facturen(rijen, kop, komma):
+    """CSV met kolommen: maand, stroom (kWh volgens de factuur), gas (m³ volgens de factuur)."""
+    i_s = next((i for i, k in enumerate(kop) if "stroom" in k or "kwh" in k), None)
+    i_g = next((i for i, k in enumerate(kop) if "gas" in k or "m3" in k or "m³" in k), None)
+    if i_s is None and i_g is None:
+        raise ValueError("kolom 'stroom' of 'gas' ontbreekt in het facturenbestand")
+    waarde = lambda r, i: lees_getal(r[i], komma) if i is not None and i < len(r) and r[i].strip() else None
+    regels = []
+    for r in rijen:
+        jaar, maand = lees_maand(r[0])
+        regels.append((f"{jaar}-{maand:02d}", waarde(r, i_s), waarde(r, i_g)))
+    with db_lock:
+        db.executemany("INSERT OR REPLACE INTO facturen VALUES (?,?,?)", regels)
+        db.commit()
+    return {"aantal": len(regels), "van": regels[0][0], "tot": regels[-1][0], "soort": {},
+            "overgeslagen": 0, "eerste_fout": None, "facturen": True}
 
 
 # ---------------------------------------------------------------- demo data
