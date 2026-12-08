@@ -53,6 +53,7 @@ function sparkline(waarden, kleur, soort = "staaf") {
 const TEGELS = [
   {id: "weer", titel: "Weer", laad: laadWeer, elke: 30 * 60, breed: true},
   {id: "energie", link: "/energie", titel: "Energie", meer: "Volledig overzicht", laad: laadEnergie, elke: 60},
+  {id: "agenda", titel: "Agenda", laad: laadAgenda, elke: 15 * 60},
   {id: "pi", link: "/pi", titel: "Raspberry Pi", meer: "Details", laad: laadPi, elke: 60},
 ];
 
@@ -115,6 +116,51 @@ async function slaPlaatsOp(ev) {
   $("melding-plaats").textContent = "Zoeken...";
   const r = await fetch("/api/woonplaats", {method: "POST", body: JSON.stringify({woonplaats: ev.target.plaats.value})}).then(x => x.json());
   if (r.fout) { $("melding-plaats").innerHTML = `<span class="bad">${veilig(r.fout)}</span>`; return false; }
+  bouwTegels();
+  return false;
+}
+
+// ---------------------------------------------------------------- agenda
+async function laadAgenda() {
+  const r = await fetch("/api/agenda").then(x => x.json());
+  if (r.geen_link) return {html: `<div class="tegel-sub" style="margin-top:10px">Plak hier de geheime iCal-link van je gezinsagenda.</div>
+    <form onsubmit="return slaAgendaOp(event)"><input name="link" placeholder="https://calendar.google.com/..." required style="flex:1;min-width:0">
+    <button class="primair" type="submit">Opslaan</button></form><div class="melding" id="melding-agenda"></div>
+    <details><summary>Waar vind ik die link?</summary><ol>
+      <li>Open Google Agenda op een computer (calendar.google.com).</li>
+      <li>Ga links met je muis op de gezinsagenda staan, klik op de drie puntjes ⋮ en kies <i>Instellingen en delen</i>.</li>
+      <li>Scroll naar <i>Agenda integreren</i> en kopieer het <i>Geheime adres in iCal-indeling</i>.</li></ol>
+      Deel die link met niemand: iedereen met de link kan je agenda lezen.</details>`};
+  if (r.fout) throw new Error(r.fout);
+  const vandaag = new Date(); vandaag.setHours(0, 0, 0, 0);
+  const dagNaam = d => {
+    const verschil = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - vandaag) / 86400000);
+    if (verschil <= 0) return "Vandaag";
+    if (verschil === 1) return "Morgen";
+    return d.toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "short"});
+  };
+  const tijd = d => d.toLocaleTimeString("nl-NL", {hour: "2-digit", minute: "2-digit"});
+  const perDag = {};
+  for (const a of r.afspraken) {
+    const st = new Date(a.start), dag = dagNaam(st);
+    (perDag[dag] = perDag[dag] || []).push(`<div class="afspraak"><span class="tijd">${a.hele_dag ? "hele dag" : tijd(st)}</span>
+      <span>${veilig(a.titel)}${a.plek ? `<span class="tegel-sub"> · ${veilig(a.plek)}</span>` : ""}</span></div>`);
+  }
+  const dagen = Object.entries(perDag);
+  return {
+    rechts: r.demo ? "demo" : "komende 7 dagen",
+    html: (dagen.length ? dagen.map(([dag, rijen]) => `<div class="agendadag">${dag}</div>${rijen.join("")}`).join("")
+                        : `<div class="tegel-sub" style="margin-top:12px">Geen afspraken de komende 7 dagen.</div>`)
+      + (r.fouten && r.fouten.length ? `<div class="tegel-sub bad">Niet alles kon geladen worden (${veilig(r.fouten.join(", "))}).</div>` : "")
+      + (r.oud ? `<div class="tegel-sub">Kon niet verversen, dit is de vorige stand.</div>` : ""),
+  };
+}
+
+async function slaAgendaOp(ev) {
+  ev.preventDefault();
+  $("melding-agenda").textContent = "Agenda ophalen...";
+  const r = await fetch("/api/agenda", {method: "POST", body: JSON.stringify({link: ev.target.link.value})}).then(x => x.json());
+  if (!r.ok) { $("melding-agenda").innerHTML = `<span class="bad">${veilig(r.fout)}</span>`; return false; }
   bouwTegels();
   return false;
 }

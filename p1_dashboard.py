@@ -1236,6 +1236,192 @@ def demo_weer():
                        "wind": random.randint(8, 40)} for i in range(7)]}
 
 
+# ---------------------------------------------------------------- agenda (geheime iCal-link van Google Agenda)
+_AGENDA = {"moment": 0, "waarde": None}
+AGENDA_DAGEN = 7
+WEEKDAGEN_ICAL = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+def ical_regels(tekst):
+    """iCal-tekst -> lijst van (naam, parameters, waarde); lange regels worden weer aan elkaar gezet."""
+    regels = []
+    for r in tekst.replace("\r\n", "\n").split("\n"):
+        if r[:1] in (" ", "\t") and regels:
+            regels[-1] += r[1:]
+        elif r:
+            regels.append(r)
+    uit = []
+    for r in regels:
+        kop, _, waarde = r.partition(":")
+        naam, *params = kop.split(";")
+        uit.append((naam.upper(), dict(p.split("=", 1) for p in params if "=" in p), waarde))
+    return uit
+
+
+def ical_tijd(waarde, params):
+    """-> (datetime in lokale tijd zonder tijdzone, hele_dag)"""
+    from zoneinfo import ZoneInfo
+    if params.get("VALUE") == "DATE" or len(waarde) == 8:
+        return datetime.strptime(waarde[:8], "%Y%m%d"), True
+    dt = datetime.strptime(waarde[:15], "%Y%m%dT%H%M%S")
+    try:
+        if waarde.endswith("Z"):
+            dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+        elif "TZID" in params:
+            dt = dt.replace(tzinfo=ZoneInfo(params["TZID"].strip('"')))
+        if dt.tzinfo:
+            dt = dt.astimezone().replace(tzinfo=None)  # naar de tijdzone van de Pi
+    except Exception:
+        pass  # onbekende tijdzone: tijd laten zoals hij is
+    return dt, False
+
+
+def ical_tekst(t):
+    return t.replace("\\n", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").strip()
+
+
+def herhalingen(start, regel, van, tot, uitzonderingen):
+    """Alle begintijden van een herhalende afspraak (RRULE) tussen van en tot. Ondersteunt de gangbare vormen:
+    dagelijks/wekelijks/maandelijks/jaarlijks, INTERVAL, COUNT, UNTIL en BYDAY bij wekelijks."""
+    r = dict(d.split("=", 1) for d in regel.split(";") if "=" in d)
+    freq, stap = r.get("FREQ"), int(r.get("INTERVAL", 1))
+    aantal = int(r["COUNT"]) if "COUNT" in r else None
+    eind = ical_tijd(r["UNTIL"], {})[0] if "UNTIL" in r else None
+    dagen = [WEEKDAGEN_ICAL.index(d[-2:]) for d in r.get("BYDAY", "").split(",") if d[-2:] in WEEKDAGEN_ICAL]
+    uit, n, i = [], 0, 0
+    while i < 5000:
+        if freq == "DAILY":
+            kandidaten = [start + timedelta(days=i * stap)]
+        elif freq == "WEEKLY":
+            week = start - timedelta(days=start.weekday()) + timedelta(weeks=i * stap)
+            kandidaten = [week + timedelta(days=d) for d in sorted(dagen or [start.weekday()])]
+            kandidaten = [k for k in kandidaten if k >= start]
+        elif freq == "MONTHLY":
+            m = start.month - 1 + i * stap
+            j, m = start.year + m // 12, m % 12 + 1
+            kandidaten = [start.replace(year=j, month=m)] if start.day <= calendar.monthrange(j, m)[1] else []
+        elif freq == "YEARLY":
+            try:
+                kandidaten = [start.replace(year=start.year + i * stap)]
+            except ValueError:  # 29 februari
+                kandidaten = []
+        else:
+            return [start] if van <= start < tot else []
+        for k in kandidaten:
+            if (eind and k > eind) or k >= tot:
+                return uit
+            n += 1
+            if aantal and n > aantal:
+                return uit
+            if k >= van and k not in uitzonderingen:
+                uit.append(k)
+        i += 1
+    return uit
+
+
+def lees_agenda(tekst, van, tot):
+    """Afspraken uit een iCal-bestand die (deels) tussen van en tot vallen."""
+    afspraken, ev, verplaatst = [], None, {}
+    for naam, params, waarde in ical_regels(tekst):
+        if naam == "BEGIN" and waarde == "VEVENT":
+            ev = {"exdate": set()}
+        elif naam == "END" and waarde == "VEVENT" and ev is not None:
+            if "start" in ev and ev.get("status") != "CANCELLED":
+                afspraken.append(ev)
+            ev = None
+        elif ev is not None:
+            if naam == "DTSTART":
+                ev["start"], ev["hele_dag"] = ical_tijd(waarde, params)
+            elif naam == "DTEND":
+                ev["eind"] = ical_tijd(waarde, params)[0]
+            elif naam == "SUMMARY":
+                ev["titel"] = ical_tekst(waarde)
+            elif naam == "LOCATION":
+                ev["plek"] = ical_tekst(waarde)
+            elif naam == "RRULE":
+                ev["rrule"] = waarde
+            elif naam == "EXDATE":
+                for w in waarde.split(","):
+                    ev["exdate"].add(ical_tijd(w, params)[0])
+            elif naam == "RECURRENCE-ID":
+                ev["vervangt"] = ical_tijd(waarde, params)[0]
+            elif naam == "UID":
+                ev["uid"] = waarde
+            elif naam == "STATUS":
+                ev["status"] = waarde
+    # losse wijzigingen van één keer uit een reeks (verplaatst of andere titel)
+    for ev in afspraken:
+        if "vervangt" in ev:
+            verplaatst.setdefault(ev.get("uid"), set()).add(ev["vervangt"])
+    uit = []
+    for ev in afspraken:
+        duur_ = (ev.get("eind") or ev["start"] + timedelta(days=1 if ev["hele_dag"] else 0)) - ev["start"]
+        if ev.get("rrule") and "vervangt" not in ev:
+            uitz = ev["exdate"] | verplaatst.get(ev.get("uid"), set())
+            starts = herhalingen(ev["start"], ev["rrule"], van - duur_, tot, uitz)
+        else:
+            starts = [ev["start"]]
+        for st in starts:
+            eind = st + duur_
+            if st < tot and (eind > van or st >= van):
+                uit.append({"start": st.isoformat(), "eind": eind.isoformat(), "hele_dag": ev["hele_dag"],
+                            "titel": ev.get("titel") or "(geen titel)", "plek": ev.get("plek")})
+    return sorted(uit, key=lambda a: (a["start"], not a["hele_dag"]))
+
+
+def demo_agenda():
+    v = datetime.combine(date.today(), datetime.min.time())
+    a = lambda d, u, m, titel, duur_=1, plek=None: {"start": (v + timedelta(days=d, hours=u, minutes=m)).isoformat(),
+        "eind": (v + timedelta(days=d, hours=u + duur_, minutes=m)).isoformat(), "hele_dag": False, "titel": titel, "plek": plek}
+    return {"demo": True, "afspraken": [
+        a(0, 19, 30, "Ouderavond school", 2, "Basisschool"), a(1, 16, 0, "Zwemles"), a(2, 8, 30, "Tandarts"),
+        {"start": (v + timedelta(days=3)).isoformat(), "eind": (v + timedelta(days=4)).isoformat(), "hele_dag": True,
+         "titel": "Oma jarig", "plek": None},
+        a(3, 18, 0, "Etentje bij de buren", 3), a(5, 10, 0, "Voetbal", 2, "Sportpark")]}
+
+
+def agenda():
+    links = CFG.get("agenda_links") or []
+    if isinstance(links, str):
+        links = [links]
+    links = [l.strip() for l in links if l and l.strip()]
+    if not links:
+        return demo_agenda() if DEMO else {"geen_link": True}
+    if _AGENDA["waarde"] and time.time() - _AGENDA["moment"] < 900:
+        return _AGENDA["waarde"]
+    van = datetime.combine(date.today(), datetime.min.time())
+    tot = van + timedelta(days=AGENDA_DAGEN)
+    afspraken, fouten = [], []
+    for i, link in enumerate(links):
+        try:
+            req = urllib.request.Request(link.replace("webcal://", "https://", 1), headers={"User-Agent": "thuis-dashboard"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                afspraken += lees_agenda(r.read().decode("utf-8", errors="replace"), van, tot)
+        except Exception as e:
+            fouten.append(f"agenda {i + 1}: {type(e).__name__}")  # de link zelf niet tonen: die is geheim
+    if fouten and not afspraken and _AGENDA["waarde"]:
+        return {**_AGENDA["waarde"], "oud": True}
+    w = {"afspraken": sorted(afspraken, key=lambda a: (a["start"], not a["hele_dag"])), "fouten": fouten}
+    if not fouten:
+        _AGENDA.update(moment=time.time(), waarde=w)
+    return w
+
+
+def zet_agenda_link(link):
+    link = link.strip()
+    if not link.startswith(("https://", "webcal://")):
+        raise ValueError("dit lijkt geen agenda-link: hij moet beginnen met https://")
+    CFG["agenda_links"] = [link]
+    with open(CONFIG_PAD, encoding="utf-8") as f:
+        bestand = json.load(f)
+    bestand["agenda_links"] = CFG["agenda_links"]
+    with open(CONFIG_PAD + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(bestand, f, indent=2, ensure_ascii=False)
+    os.replace(CONFIG_PAD + ".tmp", CONFIG_PAD)
+    _AGENDA.update(moment=0, waarde=None)
+    return agenda()
+
+
 # ---------------------------------------------------------------- webserver
 HTML = "text/html; charset=utf-8"
 PAGINAS = {  # adres -> (bestand, soort)
@@ -1280,6 +1466,8 @@ class Handler(BaseHTTPRequestHandler):
             naam, type_ = PAGINAS[url.path]
             with open(os.path.join(MAP, naam), "rb") as f:
                 self.stuur(200, type_, f.read())
+        elif url.path == "/api/agenda":
+            self.json(agenda())
         elif url.path == "/api/weer":
             self.json(weer())
         elif url.path == "/api/maand":
@@ -1320,6 +1508,8 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/woonplaats":
                 w = zet_woonplaats(json.loads(body)["woonplaats"])
                 self.json({"ok": "fout" not in w, **w})
+            elif url.path == "/api/agenda":
+                self.json({"ok": True, **zet_agenda_link(json.loads(body)["link"])})
             elif url.path == "/api/bijwerken":
                 self.json({"ok": True, **bijwerken()})
             elif url.path == "/api/import":

@@ -124,3 +124,8 @@ a.tegel:hover { border-color: var(--text2); transform: translateY(-1px); }
   .regen { font-size: 10px; }
 }
 .weerdag.vandaag { outline: 2px solid var(--stroom); outline-offset: -2px; }
+
+/* agendategel */
+.agendadag { font-size: 12px; font-weight: 600; color: var(--text2); text-transform: capitalize; margin: 12px 0 2px; }
+.afspraak { display: flex; gap: 10px; font-size: 14px; padding: 3px 0; }
+.afspraak .tijd { flex: none; width: 62px; color: var(--text2); font-variant-numeric: tabular-nums; }
