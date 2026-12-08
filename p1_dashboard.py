@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -690,13 +691,30 @@ class Handler(BaseHTTPRequestHandler):
         self.stuur(code, "application/json", json.dumps(obj).encode())
 
     def do_GET(self):
+        try:
+            self.verwerk_get()
+        except Exception as e:
+            # fout niet laten wegvallen: in het logboek zetten en aan het dashboard laten zien
+            details = traceback.format_exc()
+            print(f"Fout bij {self.path}:\n{details}", flush=True)
+            try:
+                self.json({"fout": f"{type(e).__name__}: {e}", "details": details}, 500)
+            except Exception:
+                pass
+
+    def verwerk_get(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
         if url.path in ("/", "/index.html"):
             with open(os.path.join(MAP, "index.html"), "rb") as f:
                 self.stuur(200, "text/html; charset=utf-8", f.read())
         elif url.path == "/api/samenvatting":
-            self.json(samenvatting(q.get("maand", [None])[0]))
+            start = time.time()
+            antwoord = samenvatting(q.get("maand", [None])[0])
+            duur = time.time() - start
+            if duur > 5:
+                print(f"Let op: samenvatting duurde {duur:.1f} s", flush=True)
+            self.json(antwoord)
         elif url.path == "/api/live":
             self.json(live())
         elif url.path == "/api/versie":

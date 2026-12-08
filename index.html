@@ -330,8 +330,17 @@ const uurLabel = u => String(u).padStart(2, "0");
 
 async function laad() {
   let s;
-  try { s = await (await fetch("/api/samenvatting" + (gekozenMaand ? "?maand=" + gekozenMaand : ""))).json(); }
-  catch (e) { $("bijgewerkt").textContent = "Kan gegevens niet laden: " + e; return; }
+  const toonFout = (tekst, details) => {
+    $("banner").innerHTML = `<div class="banner"><b>Het dashboard kan de gegevens niet laden.</b> ${tekst}
+      ${details ? `<details style="margin-top:6px"><summary>Technische details</summary><pre style="white-space:pre-wrap;font-size:11px">${details.replace(/</g, "&lt;")}</pre></details>` : ""}
+      <div style="margin-top:6px">Maak een schermafbeelding van deze melding (met de details open) en stuur die naar Claude.</div></div>`;
+  };
+  try {
+    const antwoord = await fetch("/api/samenvatting" + (gekozenMaand ? "?maand=" + gekozenMaand : ""));
+    const tekst = await antwoord.text();
+    try { s = JSON.parse(tekst); } catch (e) { toonFout(`Onverwacht antwoord (${antwoord.status}).`, tekst.slice(0, 2000)); return; }
+    if (!antwoord.ok) { toonFout(s.fout, s.details); return; }
+  } catch (e) { toonFout(`Geen antwoord van de Pi (${e.message}). Draait het dashboard nog?`, ""); return; }
   laatste = s;
   const g = s.gisteren, m = s.maand, t = s.tarieven;
 
