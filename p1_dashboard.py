@@ -38,6 +38,7 @@ from urllib.parse import parse_qs, urlparse
 MAP = os.path.dirname(os.path.abspath(__file__))
 DEMO = "--demo" in sys.argv
 DB_PAD = os.path.join(MAP, "demo_data.db" if DEMO else "p1_data.db")
+VROEGSTE_TS = 946684800  # 1-1-2000: oudere tijden zijn onzin (bijvoorbeeld uit een beschadigde database)
 MAX_AFSTAND = 30 * 60  # meer dan een half uur van een echte meting af = waarde is geschat
 
 CONFIG_PAD = os.path.join(MAP, "config.json")
@@ -144,7 +145,7 @@ def red_rijen(bron, doel):
                 bekend = [r[1] for r in doel.execute(f"PRAGMA table_info({tabel})")]
                 kolommen = [k for k in kolommen if k in bekend]
                 if tabel == "standen":
-                    kopieer(tabel, lees_bereik(kolommen, 0, 2**32), kolommen)
+                    kopieer(tabel, lees_bereik(kolommen, VROEGSTE_TS, int(time.time()) + 2 * 86400), kolommen)
                 else:
                     kopieer(tabel, oud.execute(f"SELECT {','.join(kolommen)} FROM {tabel}").fetchall(), kolommen)
             except sqlite3.DatabaseError as e:
@@ -250,6 +251,13 @@ if os.path.exists(HERSTEL_MARKER):
     os.remove(HERSTEL_MARKER)
 db = sqlite3.connect(DB_PAD, check_same_thread=False)
 maak_tabellen(db)
+_onzin = db.execute(
+    """DELETE FROM standen WHERE ts < ? OR ts > ? OR import_kwh < 0 OR import_kwh > 1e7
+       OR export_kwh < 0 OR export_kwh > 1e7 OR gas_m3 < 0 OR gas_m3 > 1e7""",
+    (VROEGSTE_TS, time.time() + 2 * 86400)).rowcount
+db.commit()
+if _onzin:
+    print(f"{_onzin} onmogelijke standen verwijderd (verkeerde datum of waarde)", flush=True)
 CONTROLE.update(moment=time.time(), ok=True)
 
 
@@ -439,7 +447,7 @@ def importeer_csv(tekst):
 
     # Niet over echte metingen van de P1 meter heen schrijven
     with db_lock:
-        eerste_meter = db.execute("SELECT MIN(ts) FROM standen WHERE bron = 'meter'").fetchone()[0]
+        eerste_meter = db.execute("SELECT MIN(ts) FROM standen WHERE bron = 'meter' AND ts >= ?", (VROEGSTE_TS,)).fetchone()[0]
     grens = eerste_meter if eerste_meter else float("inf")
 
     per_ts = {}
@@ -801,7 +809,7 @@ def samenvatting(maand_param=None):
         except ValueError:
             pass
     with db_lock:
-        eerste, laatste = db.execute("SELECT MIN(ts), MAX(ts) FROM standen WHERE bron = 'meter'").fetchone()
+        eerste, laatste = db.execute("SELECT MIN(ts), MAX(ts) FROM standen WHERE bron = 'meter' AND ts >= ?", (VROEGSTE_TS,)).fetchone()
         handmatig = db.execute("SELECT ts, import_kwh, gas_m3 FROM standen WHERE bron = 'handmatig' ORDER BY ts DESC").fetchall()
         csv_info = db.execute("SELECT MIN(ts), MAX(ts), COUNT(*) FROM standen WHERE bron = 'csv'").fetchone()
 
@@ -820,8 +828,8 @@ def samenvatting(maand_param=None):
         "meter": {"ip": CFG.get("meter_ip"), "fout": METER["fout"],
                   "fout_sinds": datetime.fromtimestamp(METER["fout_sinds"]).isoformat() if METER["fout_sinds"] else None},
         "heeft_gas": bool(data[3][0]),
-        "eerste_meting": datetime.fromtimestamp(eerste).isoformat() if eerste else None,
-        "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste else None,
+        "eerste_meting": datetime.fromtimestamp(eerste).isoformat() if eerste is not None else None,
+        "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste is not None else None,
         "tarieven": {**{k: CFG[k] for k in ("stroom_prijs_per_kwh", "gas_prijs_per_m3", "vaste_kosten_per_maand", "termijnbedrag_per_maand", "salderen")},
                      "afronden": CFG.get("afronden_zoals_leverancier", True)},
         "perioden": [{"vanaf": v.isoformat(), **t} for v, t in PERIODEN],
