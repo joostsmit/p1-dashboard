@@ -393,7 +393,14 @@ async function laad() {
 
   let banner = "";
   if (s.demo) banner += `<div class="banner">Demo-modus: dit zijn verzonnen gegevens om te laten zien hoe het werkt.</div>`;
-  else if (!s.eerste_meting) banner += `<div class="banner">Nog geen metingen. Klopt het IP-adres in config.json? De eerste gegevens komen binnen een paar minuten.</div>`;
+  else if (s.meter && s.meter.fout) {
+    const sinds = new Date(s.meter.fout_sinds).toLocaleString("nl-NL", {dateStyle: "medium", timeStyle: "short"});
+    banner += `<div class="banner"><b>De Pi krijgt geen gegevens van de P1-meter</b> (sinds ${sinds}). Zoekt op IP-adres <b>${veilig(s.meter.ip)}</b>.
+      Klopt dat IP-adres nog en staat de lokale API aan in de HomeWizard app?
+      <details style="margin-top:4px"><summary>Foutmelding</summary>${veilig(s.meter.fout)}</details></div>`;
+  }
+  else if (!s.eerste_meting) banner += `<div class="banner">Nog geen metingen van de P1-meter. De eerste meting komt binnen 5 minuten.</div>`;
+  else if (Date.now() - new Date(s.laatste_meting) > 30 * 60 * 1000) banner += `<div class="banner">De laatste meting van de P1-meter is van ${new Date(s.laatste_meting).toLocaleString("nl-NL", {dateStyle: "medium", timeStyle: "short"})}: er komt niets nieuws binnen.</div>`;
   const h = s.herstel;
   if (h && Date.now() - new Date(h.moment) < 7 * 864e5) {
     banner += `<div class="banner"><b>De database was beschadigd en is op ${new Date(h.moment).toLocaleString("nl-NL", { dateStyle: "long", timeStyle: "short" })} hersteld.</b>

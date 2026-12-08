@@ -817,6 +817,8 @@ def samenvatting(maand_param=None):
     return {
         "demo": DEMO,
         "herstel": HERSTEL or None,
+        "meter": {"ip": CFG.get("meter_ip"), "fout": METER["fout"],
+                  "fout_sinds": datetime.fromtimestamp(METER["fout_sinds"]).isoformat() if METER["fout_sinds"] else None},
         "heeft_gas": bool(data[3][0]),
         "eerste_meting": datetime.fromtimestamp(eerste).isoformat() if eerste else None,
         "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste else None,
