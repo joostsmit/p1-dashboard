@@ -15,6 +15,7 @@ Alleen standaard Python nodig, geen extra pakketten.
 import bisect
 import calendar
 import csv
+import glob
 import io
 import json
 import math
@@ -877,6 +878,22 @@ def kernel_fouten():
     return waarde
 
 
+def ventilator():
+    """Toerental (Pi 5 actieve koeler, pwm-fan) of aan/uit-stand (gpio-fan); None = niet uit te lezen."""
+    for pad in sorted(glob.glob("/sys/class/hwmon/hwmon*/fan1_input")):
+        try:
+            return {"rpm": int(lees_bestand(pad))}
+        except (TypeError, ValueError):
+            pass
+    for map_ in sorted(glob.glob("/sys/class/thermal/cooling_device*")):
+        if lees_bestand(map_ + "/type") in ("gpio-fan", "pwm-fan"):
+            try:
+                return {"stand": int(lees_bestand(map_ + "/cur_state")), "max": int(lees_bestand(map_ + "/max_state"))}
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
 def alleen_lezen():
     for regel in (lees_bestand("/proc/mounts") or "").splitlines():
         delen = regel.split()
@@ -934,6 +951,22 @@ def gezondheid():
         hoogste = max([h[1] for h in HISTORIE if h[1] is not None] + [temp])
         voeg("Temperatuur", f"{temp:.0f} °C".replace(".", ","), f"hoogste afgelopen 24 uur: {hoogste:.0f} °C",
              "fout" if temp >= 80 else "let_op" if temp >= 70 else "ok")
+
+    model = (lees_bestand("/proc/device-tree/model") or "").replace("\x00", "")
+    if "Raspberry" in model:
+        v = ventilator()
+        if v is None:
+            voeg("Ventilator", "Niet uitleesbaar", "zit hij op de 5V-pinnen, dan draait hij altijd", "onbekend")
+        elif "rpm" in v:
+            if v["rpm"] > 0:
+                voeg("Ventilator", f"{v['rpm']} toeren/min", "draait", "ok")
+            elif temp is not None and temp >= 65:
+                voeg("Ventilator", "Staat stil", "terwijl de Pi warm is: kapot of geblokkeerd?", "let_op")
+            else:
+                voeg("Ventilator", "Staat uit", "gaat vanzelf aan als de Pi warm wordt", "ok")
+        else:
+            voeg("Ventilator", "Aan" if v["stand"] else "Uit",
+                 "draait" if v["stand"] else "gaat vanzelf aan als de Pi warm wordt", "ok")
 
     t = throttled()
     if t is not None:
@@ -1009,7 +1042,6 @@ def gezondheid():
         voeg("Wifi van de Pi", f"{signaal} dBm", "zwak" if signaal < -75 else "redelijk" if signaal < -65 else "goed",
              "let_op" if signaal < -75 else "ok")
 
-    model = (lees_bestand("/proc/device-tree/model") or "").replace("\x00", "")
     os_naam = next((r.split("=", 1)[1].strip('"') for r in (lees_bestand("/etc/os-release") or "").splitlines()
                     if r.startswith("PRETTY_NAME=")), "")
     return {"naam": socket.gethostname(), "model": model, "os": os_naam, "python": sys.version.split()[0],

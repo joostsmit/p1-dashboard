@@ -75,7 +75,7 @@ Het beschadigde bestand blijft staan als `p1_data.kapot-....db`. Mist er daarna 
 
 ## Gezondheid van de Pi
 
-Onderaan het dashboard staat hoe het met de Pi gaat: temperatuur, voeding (te lage spanning), foutmeldingen van de SD-kaart,
+Onderaan het dashboard staat hoe het met de Pi gaat: temperatuur, ventilator, voeding (te lage spanning), foutmeldingen van de SD-kaart,
 vrije opslag, geheugen, database, back-up en of de P1-meter bereikbaar is. Bovenaan rechts zie je in één oogopslag of alles in orde is.
 
 ## Handige commando's op de Pi
