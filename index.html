@@ -92,6 +92,36 @@ function weerType(c) {
   return ["Onweer", "⛈️"];
 }
 
+// Regentijden van één dag, bijv. "19–22u"; vandaag alleen wat nog komt
+function regenTijden(d, vandaag) {
+  const nuUur = new Date().getHours();
+  const p = (d.regen || []).filter(r => !vandaag || r.tot === "00:00" || +r.tot.slice(0, 2) > nuUur);
+  if (!p.length) return "";
+  const kort = r => `${+r.van.slice(0, 2)}–${+r.tot.slice(0, 2) || 24}u`;
+  return kort(p[0]) + (p.length > 1 ? ` +${p.length - 1}` : "");
+}
+
+// Eerstvolgende regen in de komende 24 uur, als zin
+function regenVerwachting(uren) {
+  const nu = new Date(); nu.setMinutes(0, 0, 0);
+  const grens = new Date(nu.getTime() + 24 * 3600 * 1000);
+  const natte = new Set((uren || []).map(u => u[0]));
+  const sleutel = t => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}T${String(t.getHours()).padStart(2, "0")}:00`;
+  const uurTekst = t => String(t.getHours()).padStart(2, "0") + ":00";
+  const dagTekst = t => t.getDate() === nu.getDate() ? "" : "morgen ";
+  let t = new Date(nu);
+  if (natte.has(sleutel(t))) {
+    while (natte.has(sleutel(t)) && t < grens) t = new Date(t.getTime() + 3600 * 1000);
+    return t >= grens ? "🌧️ Het regent nu, voorlopig blijft het nat" : `🌧️ Het regent nu, droog vanaf ${dagTekst(t)}${uurTekst(t)}`;
+  }
+  while (!natte.has(sleutel(t)) && t < grens) t = new Date(t.getTime() + 3600 * 1000);
+  if (t >= grens) return "☂️ De komende 24 uur droog";
+  const van = new Date(t);
+  let mm = 0;
+  while (natte.has(sleutel(t))) { mm += uren.find(u => u[0] === sleutel(t))[1]; t = new Date(t.getTime() + 3600 * 1000); }
+  return `🌧️ Regen verwacht ${dagTekst(van)}van ${uurTekst(van)} tot ${uurTekst(t)} (${num(mm, 1)} mm)`;
+}
+
 async function laadWeer() {
   const w = await fetch("/api/weer").then(x => x.json());
   if (w.geen_plaats) return {html: `<div class="tegel-sub" style="margin-top:10px">Voor welke plaats wil je het weer zien?</div>
@@ -104,11 +134,13 @@ async function laadWeer() {
     const [t, ic] = weerType(d.code);
     return `<div class="weerdag${i === 0 ? " vandaag" : ""}" title="${i === 0 ? "Vandaag: " : ""}${t}"><div class="tegel-sub">${naam}</div><div class="weericoon">${ic}</div>
       <b>${graden(d.max)}°</b><span class="tegel-sub">${graden(d.min)}°</span>
-      <div class="regen">${d.regen_mm != null && d.regen_mm >= 0.1 ? num(d.regen_mm, 1) + " mm" : "&nbsp;"}</div></div>`;
+      <div class="regen">${d.regen_mm != null && d.regen_mm >= 0.1 ? num(d.regen_mm, 1) + " mm" : "&nbsp;"}</div>
+      <div class="regentijd">${regenTijden(d, i === 0) || "&nbsp;"}</div></div>`;
   }).join("");
   return {
     rechts: veilig(w.plaats) + (w.demo ? " (demo)" : ""),
     html: `<div class="status-groot"><span style="font-size:30px">${icoon}</span>${num(w.nu.temp, 1)} °C <span class="tegel-sub" style="font-weight:400">${tekst} · wind ${num(w.nu.wind)} km/u</span></div>
+      ${w.uren ? `<div class="regenzin">${regenVerwachting(w.uren)}</div>` : ""}
       <div class="weerweek">${dagen}</div>
       <div class="tegel-sub" style="font-size:11px;margin-top:8px" title="${w.bron === "KNMI" ? "KNMI HARMONIE voor de eerste 2,5 dag, daarna ECMWF, via Open-Meteo" : ""}">Bron: ${veilig(w.bron || "Open-Meteo")}</div>${w.oud ? `<div class="tegel-sub">Kon niet verversen, dit is het vorige weerbericht.</div>` : ""}`,
   };

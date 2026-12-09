@@ -129,3 +129,6 @@ a.tegel:hover { border-color: var(--text2); transform: translateY(-1px); }
 .agendadag { font-size: 12px; font-weight: 600; color: var(--text2); text-transform: capitalize; margin: 12px 0 2px; }
 .afspraak { display: flex; gap: 10px; font-size: 14px; padding: 3px 0; }
 .afspraak .tijd { flex: none; width: 62px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.regenzin { font-size: 14px; margin-top: 10px; }
+.regentijd { font-size: 11px; color: var(--text2); margin-top: 1px; white-space: nowrap; }
+@media (max-width: 640px) { .regentijd { font-size: 9px; } .regenzin { font-size: 13px; } }

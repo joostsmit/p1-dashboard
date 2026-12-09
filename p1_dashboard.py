@@ -1194,7 +1194,7 @@ def weer():
         url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
                "&current=temperature_2m,weather_code,wind_speed_10m"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"
-               "&timezone=Europe%2FAmsterdam&forecast_days=7")
+               "&hourly=precipitation&timezone=Europe%2FAmsterdam&forecast_days=7")
         # KNMI-model (HARMONIE) voor de eerste 2,5 dag, daarna vult Open-Meteo aan met ECMWF.
         # Lukt dat niet, dan het standaardmodel van Open-Meteo.
         try:
@@ -1209,6 +1209,8 @@ def weer():
                         "min": dag["temperature_2m_min"][i], "regen_mm": dag["precipitation_sum"][i],
                         "wind": dag["wind_speed_10m_max"][i]}
                        for i in range(len(dag["time"]))]}
+        uren = d.get("hourly", {})
+        voeg_regen_toe(w, list(zip(uren.get("time", []), uren.get("precipitation", []))))
         _WEER.update(moment=time.time(), waarde=w)
         return w
     except Exception as e:
@@ -1231,15 +1233,50 @@ def zet_woonplaats(plaats):
     return weer()
 
 
+REGEN_GRENS = 0.1  # mm per uur: minder telt als droog
+
+
+def regen_perioden(uren):
+    """[(tijd 'JJJJ-MM-DDTUU:MM', mm), ...] -> perioden met regen: {"van": "14:00", "tot": "17:00", "mm": 2.3}"""
+    perioden, huidig = [], None
+    for t, mm in uren:
+        if mm is not None and mm >= REGEN_GRENS:
+            if huidig is None:
+                huidig = {"start": t, "van": t[11:16], "mm": 0.0}
+            huidig["mm"] += mm
+            huidig["tot"] = f"{(int(t[11:13]) + 1) % 24:02d}:00"  # tot het einde van dat uur
+        elif huidig:
+            perioden.append(huidig)
+            huidig = None
+    if huidig:
+        perioden.append(huidig)
+    for p in perioden:
+        p["mm"] = round(p["mm"], 1)
+    return perioden
+
+
+def voeg_regen_toe(w, uren):
+    """Zet per dag de regenperioden in het weerbericht. Het eerstvolgende regenmoment wordt in de browser bepaald
+    (het weerbericht wordt een half uur bewaard, 'nu' schuift op)."""
+    for dag in w["dagen"]:
+        dag["regen"] = regen_perioden([(t, mm) for t, mm in uren if t.startswith(dag["datum"])])
+    w["uren"] = [[t, mm] for t, mm in uren if mm is not None and mm >= REGEN_GRENS]
+
+
 def demo_weer():
     random.seed(date.today().toordinal())
     vandaag = date.today()
     codes = [0, 2, 3, 61, 63, 45, 80, 71]
-    return {"plaats": "Voorbeeld", "demo": True, "bron": "KNMI", "nu": {"temp": 6.4, "code": 3, "wind": 14},
+    w = {"plaats": "Voorbeeld", "demo": True, "bron": "KNMI", "nu": {"temp": 6.4, "code": 3, "wind": 14},
             "dagen": [{"datum": (vandaag + timedelta(days=i)).isoformat(), "code": random.choice(codes),
                        "max": round(random.uniform(4, 10), 1), "min": round(random.uniform(-2, 4), 1),
                        "regen_mm": round(random.choice([0, 0, 0.4, 2.1, 6.3]), 1),
                        "wind": random.randint(8, 40)} for i in range(7)]}
+    middernacht = datetime.combine(vandaag, datetime.min.time())
+    regen = {19: 0.6, 20: 1.4, 21: 0.4, 24 + 7: 0.3, 24 + 8: 0.8, 72 + 13: 1.1, 72 + 14: 2.0, 72 + 15: 0.5}
+    uren = [((middernacht + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M"), regen.get(h, 0.0)) for h in range(7 * 24)]
+    voeg_regen_toe(w, uren)
+    return w
 
 
 # ---------------------------------------------------------------- agenda (geheime iCal-link van Google Agenda)
