@@ -25,6 +25,36 @@
     <div class="card" id="card-uur-gas"><h3>Gas per uur</h3><div class="sub">m³</div><div id="chart-uur-gas"></div></div>
   </div>
 
+  <h2>Voorspelling <span class="sub" id="voorsp-sub" style="font-weight:normal"></span></h2>
+  <div id="voorsp-melding"></div>
+  <div class="tiles" id="tiles-voorsp"></div>
+  <div class="grid2">
+    <div class="card"><h3>Stroom per dag: voorspeld en echt</h3><div class="sub">kWh · afgelopen 2 weken en komende week</div>
+      <div class="legend vs-legend"></div><div id="chart-vs-stroom"></div></div>
+    <div class="card" id="card-vs-gas"><h3>Gas per dag: voorspeld en echt</h3><div class="sub">m³ · afgelopen 2 weken en komende week</div>
+      <div class="legend vs-legend"></div><div id="chart-vs-gas"></div></div>
+  </div>
+  <div class="card">
+    <h3 style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <span>Per uur: voorspeld en echt</span>
+      <span class="nav" id="uur-keuze"><button data-soort="stroom">Stroom</button><button data-soort="gas">Gas</button></span></h3>
+    <div class="sub" id="uur-vs-sub">Afgelopen week en komende week · met de buitentemperatuur</div>
+    <div class="legend" id="legend-uur-vs"></div>
+    <div id="chart-uur-vs"></div>
+  </div>
+  <details id="uitleg-voorspelling"><summary>Hoe werkt de voorspelling?</summary>
+    <p>De Pi legt elk uur van je verbruik naast het weer van dat uur (temperatuur, zon en wind, van het KNMI via Open-Meteo).
+    Daaruit leert hij je vaste ritme per uur (doordeweeks en in het weekend apart), hoeveel extra gas en stroom er nodig is
+    als het kouder wordt dan je stookgrens (apart voor nacht, ochtend, dag en avond), wat wind en zon doen en hoeveel licht er brandt als het donker is.
+    Recente weken tellen zwaarder, zodat hij meeleert als je gewoontes veranderen.</p>
+    <p>Met de weersverwachting voor de komende dagen rekent hij dan je verbruik uit. Na ruim twee weken is er geen verwachting meer:
+    dan rekent hij met normaal weer voor de tijd van het jaar.</p>
+    <p>De <b>band</b> laat zien hoe zeker de voorspelling is: 8 van de 10 dagen hoort het echte verbruik daarbinnen te vallen.
+    Hij is gebaseerd op hoe vaak het model er eerder naast zat, plus de onzekerheid van het weer (hoe verder vooruit, hoe breder).</p>
+    <p><b>Voorspeld en echt</b>: elke avond bewaart de Pi zijn voorspelling voor morgen. De dag erna zie je die naast wat het echt werd.
+    Voor dagen van vóór die tijd staat er een voorspelling "achteraf": berekend met het echte weer, door een model dat die dag zelf niet kende.</p>
+  </details>
+
   <h2><span id="titel-maand">Deze maand</span>
     <span class="nav">
       <button id="vorige" title="Vorige maand">‹</button>
@@ -218,7 +248,8 @@ function opbouw(container, m) {
   const W = breedte(container, 1040), smal = W < 600, H = smal ? 220 : 260, L = smal ? 40 : 50, R = smal ? 86 : 110, T = 12, B = 26;
   const n = m.dagen_in_maand;
   const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
-  const a = as(Math.max(m.termijnbedrag, m.verwachting, m.tot_nu) * 1.05), max = a.max;
+  const vs = m.voorspelling;
+  const a = as(Math.max(m.termijnbedrag, m.verwachting, m.tot_nu, vs ? vs.hoog : 0) * 1.05), max = a.max;
   const x = d => L + (W - L - R) * d / n;
   const y = v => T + (H - T - B) * (1 - v / max);
   for (let i = 0; i <= a.n; i++) {
@@ -236,7 +267,16 @@ function opbouw(container, m) {
   const pts = [[0, 0]];
   m.dagen.forEach(d => { if (d.cumulatief != null) pts.push([d.dag, d.cumulatief]); });
   const eind = pts[pts.length - 1];
-  if (!m.compleet && m.dagen_met_data) {
+  if (vs) {
+    // verwachting uit het voorspelmodel: kromme met band (80% zeker)
+    const p = [vs.start, ...vs.punten.map(q => ({dag: q.dag, waarde: q.verwacht, laag: q.laag, hoog: q.hoog}))];
+    p[0].laag = p[0].hoog = p[0].waarde;
+    el("path", {d: "M" + p.map(q => `${x(q.dag)},${y(q.hoog)}`).join(" L") + " L" + p.slice().reverse().map(q => `${x(q.dag)},${y(q.laag)}`).join(" L") + " Z",
+                fill: "var(--stroom)", "fill-opacity": .13}, svg);
+    el("path", {d: "M" + p.map(q => `${x(q.dag)},${y(q.waarde)}`).join(" L"), fill: "none", stroke: "var(--stroom)", "stroke-width": 2,
+                "stroke-opacity": .6, "stroke-dasharray": "5 4", "stroke-linecap": "round"}, svg);
+    labels.push([y(vs.verwachting), (smal ? "≈ " : "Verwacht ") + eur(vs.verwachting)]);
+  } else if (!m.compleet && m.dagen_met_data) {
     el("line", {x1: x(eind[0]), y1: y(eind[1]), x2: x(n), y2: y(m.verwachting), stroke: "var(--stroom)", "stroke-width": 2, "stroke-opacity": .45, "stroke-dasharray": "2 4", "stroke-linecap": "round"}, svg);
     labels.push([y(m.verwachting), (smal ? "≈ " : "Verwacht ") + eur(m.verwachting)]);
   } else {
@@ -255,7 +295,8 @@ function opbouw(container, m) {
     const hit = el("rect", {x: x(d.dag - 1), y: T, width: x(1) - L, height: H - T - B, fill: "transparent"}, svg);
     hit.addEventListener("mousemove", ev => {
       cross.setAttribute("x1", x(d.dag)); cross.setAttribute("x2", x(d.dag)); cross.setAttribute("stroke-opacity", .5);
-      toonTip(ev, d.cumulatief == null ? `${d.dag} ${mn}<br>nog niet bekend`
+      const vp = vs && vs.punten.find(q => q.dag === d.dag);
+      toonTip(ev, d.cumulatief == null ? `${d.dag} ${mn}<br>` + (vp ? `Verwacht opgeteld: <b>${eur(vp.verwacht)}</b><br><span style="opacity:.75">waarschijnlijk tussen ${eur(vp.laag)} en ${eur(vp.hoog)}${vp.normaal_weer ? "<br>(nog geen weersverwachting: normaal weer)" : ""}</span>` : "nog niet bekend")
         : `${d.dag} ${mn}${m.lopend && d.dag === m.vandaag ? " (tot nu)" : ""}${d.geschat ? " · geschat" : ""}<br>`
           + (d.kosten == null ? "geen gegevens (alleen vaste kosten)" : `Deze dag: <b>${eur(d.kosten)}</b>`)
           + (d.afronding_stroom || d.afronding_gas ? `<br>incl. ${d.correctie === "factuur" ? "correctie volgens factuur" : "afronding leverancier"}: ${num(d.afronding_stroom || 0, 2)} kWh, ${num(d.afronding_gas || 0, 2)} m³` : "")
@@ -287,6 +328,7 @@ async function laad() {
     if (!antwoord.ok) { toonFout(s.fout, s.details); return; }
   } catch (e) { toonFout(`Geen antwoord van de Pi (${e.message}). Draait het dashboard nog?`, ""); return; }
   laatste = s;
+  laadVoorspelling();
   const g = s.gisteren, m = s.maand, t = s.tarieven;
 
   $("bijgewerkt").textContent = s.laatste_meting
@@ -343,7 +385,9 @@ async function laad() {
   $("maand-melding").innerHTML = melding;
 
   let tm = tile(m.lopend ? "Kosten tot nu" : "Kosten", eur(m.tot_nu), m.lopend ? `dag ${m.vandaag} van ${m.dagen_in_maand}` : (m.compleet ? "hele maand" : `${m.dagen_met_data} van ${m.dagen_in_maand} dagen bekend`));
-  if (!m.compleet) tm += tile("Verwachting hele maand", eur(m.verwachting), m.dagen_met_data ? `op basis van ${m.dagen_met_data} ${m.dagen_met_data === 1 ? "dag" : "dagen"}` : "nog te weinig gegevens");
+  if (!m.compleet) tm += tile("Verwachting hele maand", eur(m.verwachting), m.voorspelling
+    ? `waarschijnlijk ${eur(m.voorspelling.laag)} – ${eur(m.voorspelling.hoog)}`
+    : (m.dagen_met_data ? `op basis van ${m.dagen_met_data} ${m.dagen_met_data === 1 ? "dag" : "dagen"}` : "nog te weinig gegevens"));
   tm += tile("Termijnbedrag", eur(m.termijnbedrag),
     m.dagen_met_data ? `<span class="${verschil > 0 ? "bad" : "good"}">${verschil > 0 ? "▲ " + eur(verschil) + " te weinig" : "▼ " + eur(-verschil) + " over"}</span>` : "");
   const corrNaam = m.correctie === "factuur" ? "correctie factuur" : "afronding";
@@ -353,7 +397,7 @@ async function laad() {
   $("tiles-maand").innerHTML = tm;
 
   $("legend-opbouw").innerHTML = `<span><i class="dot" style="background:var(--stroom)"></i>Kosten ${m.lopend ? "tot nu" : ""}</span>`
-    + (!m.compleet && m.dagen_met_data ? `<span><i class="dot" style="background:var(--stroom);opacity:.4"></i>Verwachting</span>` : "")
+    + (!m.compleet && m.dagen_met_data ? `<span><i class="dot" style="background:var(--stroom);opacity:.4"></i>Verwachting${m.voorspelling ? " (weer + patronen) met band" : ""}</span>` : "")
     + `<span><i class="dot" style="background:var(--termijn)"></i>Termijnbedrag</span>`;
   opbouw($("chart-opbouw"), m);
   const dagTip = (d, v, e, dec) => `${d.dag} ${mn.slice(0, 3)}${m.lopend && d.dag === m.vandaag ? " (tot nu)" : ""}${d.geschat ? " · geschat" : ""}<br><b>${num(v, dec)} ${e}</b>`;
@@ -496,6 +540,213 @@ async function laadLive() {
     const l = await (await fetch("/api/live")).json();
     $("live").textContent = l.vermogen_w == null ? "–" : l.vermogen_w.toLocaleString("nl-NL") + " W";
   } catch (e) {}
+}
+
+// ---------------------------------------------------------------- voorspelling: weer + patronen, voorspeld en echt
+let VS = null, uurSoort = "gas";
+const KLEUR = {stroom: "var(--stroom)", gas: "var(--gas)"};
+const EENHEID = {stroom: "kWh", gas: "m³"};
+const DEC = {stroom: 1, gas: 2};
+const WD = ["zo", "ma", "di", "wo", "do", "vr", "za"];
+const procent = (echt, vsp) => echt ? Math.round(100 * (vsp - echt) / echt) : null;
+
+async function laadVoorspelling() {
+  let v;
+  try { v = await (await fetch("/api/voorspelling")).json(); } catch (e) { return; }
+  if (v.bezig) {
+    $("voorsp-melding").innerHTML = `<div class="banner">${v.fout ? "De voorspelling lukte niet: " + veilig(v.fout) : "De voorspelling wordt berekend…"}</div>`;
+    if (!v.fout) setTimeout(laadVoorspelling, 5000);
+    return;
+  }
+  if (v.te_weinig) {
+    $("voorsp-melding").innerHTML = `<div class="banner">${veilig(v.uitleg)} Lees eventueel een HomeWizard-export per kwartier in (onderaan), dan kan het meteen.</div>`;
+    return;
+  }
+  VS = v;
+  const tekenen = () => tekenVoorspelling(v);
+  tekenen();
+}
+
+function tekenVoorspelling(v) {
+  const heeftGas = v.soorten.includes("gas");
+  $("card-vs-gas").style.display = heeftGas ? "" : "none";
+  $("uur-keuze").style.display = heeftGas ? "" : "none";
+  if (!heeftGas) uurSoort = "stroom";
+  document.querySelectorAll("#uur-keuze button").forEach(b => {
+    b.classList.toggle("primair", b.dataset.soort === uurSoort);
+    b.onclick = () => { uurSoort = b.dataset.soort; tekenVoorspelling(VS); };
+  });
+  $("voorsp-sub").textContent = v.weer ? `weer: ${v.weer_bron || "Open-Meteo"}${v.plaats ? " · " + v.plaats : ""}` : "zonder weer";
+  let melding = "";
+  if (!v.weer) melding = `<div class="banner">Vul op de homepage je woonplaats in: dan rekent de voorspelling ook met het weer (temperatuur, zon en wind).</div>`;
+  $("voorsp-melding").innerHTML = melding;
+
+  // --- tegels
+  const ins = v.inzicht, t = laatste ? laatste.maand.tarief : null;
+  const morgen = v.dagen.find(d => d.vooruit === 1);
+  let html = "";
+  if (morgen) {
+    const datum = new Date(morgen.datum);
+    const kosten = t ? morgen.stroom.voorspeld * t.stroom + (heeftGas ? morgen.gas.voorspeld * t.gas : 0) : null;
+    html += tile(`Morgen (${WD[datum.getDay()]} ${datum.getDate()})`,
+      `<span style="font-size:21px">${num(morgen.stroom.voorspeld)} kWh` + (heeftGas ? ` · ${num(morgen.gas.voorspeld, 1)} m³` : "") + "</span>",
+      [kosten != null ? "≈ " + eur(kosten) : "", morgen.temp != null ? `gem. ${num(morgen.temp)} °C` : ""].filter(Boolean).join(" · "));
+  }
+  const tref = s => ins[s] && ins[s].dagen ? ins[s] : null;
+  const ts = tref("stroom"), tg = heeftGas ? tref("gas") : null;
+  if (ts || tg) {
+    const delen = [ts && `stroom ±${ts.gem_afwijking_pct}%`, tg && `gas ±${tg.gem_afwijking_pct}%`].filter(Boolean);
+    const binnen = (ts ? ts.binnen_band : 0) + (tg ? tg.binnen_band : 0), totaal = (ts ? ts.dagen : 0) + (tg ? tg.dagen : 0);
+    html += tile("Hoe goed klopt het?", `<span style="font-size:21px">${delen.join(" · ")}</span>`, `gem. afwijking per dag · ${binnen} van ${totaal} keer binnen de band`);
+  }
+  if (heeftGas && ins.gas && ins.gas.per_graad) {
+    html += tile("Per graad kouder", `+${num(ins.gas.per_graad, 2)} m³ gas`,
+      `per dag${t ? " · ≈ " + eur(ins.gas.per_graad * t.gas) : ""}${ins.stookgrens != null ? ` · stookgrens ±${num(ins.stookgrens, 1).replace(",0", "")} °C` : ""}`, "var(--gas)");
+  }
+  if (ins.stroom && ins.stroom.per_graad && ins.stroom.per_graad > 0.15) {
+    html += tile("Stroom per graad kouder", `+${num(ins.stroom.per_graad, 2)} kWh`, "per dag (bijv. elektrische kachels)", "var(--stroom)");
+  }
+  if (ins.sluip_w != null) {
+    html += tile("Sluipverbruik", `${num(ins.sluip_w, 0)} W`, t ? `altijd aan · ≈ ${eur(ins.sluip_w * 8.76 * t.stroom)} per jaar` : "altijd aan");
+  }
+  $("tiles-voorsp").innerHTML = html;
+
+  // --- per dag
+  const terug = v.dagen.filter(d => d.vooruit >= -14 && d.vooruit <= 7);
+  document.querySelectorAll(".vs-legend").forEach(l => l.innerHTML =
+    `<span><i class="dot" style="background:var(--text2)"></i>Echt</span>`
+    + `<span><i style="width:14px;height:2px;background:var(--text);display:inline-block"></i>Voorspeld</span>`
+    + `<span><i class="dot" style="background:var(--text2);opacity:.25"></i>Verwachting</span>`
+    + `<span><i style="width:2px;height:12px;background:var(--text2);display:inline-block"></i>Band (80% zeker)</span>`);
+  dagVs($("chart-vs-stroom"), terug, "stroom");
+  if (heeftGas) dagVs($("chart-vs-gas"), terug, "gas");
+
+  // --- per uur
+  uurVs($("chart-uur-vs"), v, uurSoort);
+  $("legend-uur-vs").innerHTML =
+    `<span><i style="width:14px;height:2px;background:${KLEUR[uurSoort]};display:inline-block"></i>Echt</span>`
+    + `<span><i style="width:14px;height:0;border-top:2px dashed var(--text);display:inline-block"></i>Voorspeld</span>`
+    + `<span><i class="dot" style="background:${KLEUR[uurSoort]};opacity:.25"></i>Band (80% zeker)</span>`
+    + (v.weer ? `<span><i style="width:14px;height:0;border-top:1.5px dotted var(--text2);display:inline-block"></i>Temperatuur (°C, rechts)</span>` : "");
+}
+
+// Staven per dag: echt (vol), voorspeld (streepje), band (lijntje); toekomst: lichte staaf met band
+function dagVs(container, dagen, soort) {
+  const W = breedte(container, 520), H = 220, L = 40, R = 8, T = 10, B = 38;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
+  const a = as(Math.max(...dagen.map(d => Math.max(d[soort].hoog, d[soort].echt || 0))) * 1.02), max = a.max;
+  const y = v => T + (H - T - B) * (1 - v / max);
+  for (let i = 0; i <= a.n; i++) {
+    const v = a.stap * i;
+    el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--grid)"}, svg);
+    el("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}, svg).textContent = num(v, a.dec);
+  }
+  const bw = (W - L - R) / dagen.length, w = Math.min(22, Math.max(3, bw - 3)), stap = bw < 22 ? 2 : 1;
+  const kleur = KLEUR[soort];
+  dagen.forEach((d, i) => {
+    const x = L + i * bw, x0 = x + (bw - w) / 2, cx = x + bw / 2, q = d[soort];
+    const datum = new Date(d.datum);
+    if (d.vooruit === 0) el("rect", {x, y: T, width: bw, height: H - T - B, fill: "var(--text2)", "fill-opacity": .07}, svg);
+    if (q.echt != null) staaf(svg, x0, w, y(q.echt), y(0), kleur, true, 1);
+    else staaf(svg, x0, w, y(q.voorspeld), y(0), kleur, true, .28);
+    // band
+    el("line", {x1: cx, x2: cx, y1: y(q.laag), y2: y(q.hoog), stroke: "var(--text)", "stroke-opacity": .45, "stroke-width": 1.2}, svg);
+    [q.laag, q.hoog].forEach(v => el("line", {x1: cx - 3, x2: cx + 3, y1: y(v), y2: y(v), stroke: "var(--text)", "stroke-opacity": .45}, svg));
+    // voorspeld
+    el("line", {x1: x0 - 2, x2: x0 + w + 2, y1: y(q.voorspeld), y2: y(q.voorspeld), stroke: "var(--text)", "stroke-width": 2.2,
+                "stroke-opacity": q.bron === "achteraf" ? .55 : 1, "stroke-linecap": "round"}, svg);
+    if (i % stap === 0 || d.vooruit === 0) {
+      el("text", {x: cx, y: H - 22, "text-anchor": "middle", style: d.vooruit === 0 ? "fill:var(--text);font-weight:600" : ""}, svg).textContent =
+        d.vooruit === 0 ? "nu" : (bw < 22 ? datum.getDate() : `${WD[datum.getDay()]} ${datum.getDate()}`);
+      if (d.temp != null) el("text", {x: cx, y: H - 7, "text-anchor": "middle", style: "font-size:10px"}, svg).textContent = Math.round(d.temp) + "°";
+    }
+    const hit = el("rect", {x, y: T, width: bw, height: H - T - B, fill: "transparent"}, svg);
+    hit.addEventListener("mousemove", ev => {
+      const naam = datum.toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"});
+      const e = EENHEID[soort], dec = DEC[soort];
+      let tekst = `<b>${naam}</b>${d.temp != null ? ` · gem. ${num(d.temp)} °C` : ""}<br>`;
+      if (q.echt != null) {
+        const p = procent(q.echt, q.voorspeld);
+        tekst += `Echt: <b>${num(q.echt, dec)} ${e}</b><br>Voorspeld: ${num(q.voorspeld, dec)} ${e}`
+          + (p != null ? ` (${p > 0 ? "+" : ""}${p}%)` : "")
+          + `<br><span style="opacity:.75">${q.bron === "vooraf" ? "voorspeld de avond ervoor" : "achteraf berekend (met het echte weer)"}`
+          + ` · ${q.echt >= q.laag && q.echt <= q.hoog ? "binnen de band ✓" : "buiten de band"}</span>`;
+      } else {
+        tekst += `${d.vooruit === 0 ? "Verwachting vandaag" : "Verwachting"}: <b>${num(q.voorspeld, dec)} ${e}</b><br>`
+          + `<span style="opacity:.75">waarschijnlijk tussen ${num(q.laag, dec)} en ${num(q.hoog, dec)} ${e}${d.normaal_weer ? "<br>(nog geen weersverwachting: normaal weer)" : ""}</span>`;
+      }
+      toonTip(ev, tekst);
+    });
+    hit.addEventListener("mouseleave", verbergTip);
+  });
+  el("line", {x1: L, x2: W - R, y1: y(0), y2: y(0), stroke: "var(--text2)", "stroke-opacity": .4}, svg);
+  container.replaceChildren(svg);
+}
+
+// Lijn per uur: echt, voorspeld, band en temperatuur, een week terug en een week vooruit
+function uurVs(container, v, soort) {
+  const nu = Date.now() / 1000;
+  const uren = v.uren.filter(u => u.ts >= nu - 7 * 86400 && u.ts < nu + 7 * 86400);
+  if (uren.length < 2) { container.replaceChildren(); return; }
+  const W = breedte(container, 1040), smal = W < 600, H = smal ? 220 : 260, L = smal ? 40 : 50, R = v.weer ? 34 : 10, T = 14, B = 24;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
+  const t0 = uren[0].ts, t1 = uren[uren.length - 1].ts + 3600;
+  const x = t => L + (W - L - R) * (t - t0) / (t1 - t0);
+  const a = as(Math.max(...uren.map(u => Math.max(u[soort].hoog, u[soort].echt || 0)))), max = a.max;
+  const y = val => T + (H - T - B) * (1 - val / max);
+  for (let i = 0; i <= a.n; i++) {
+    const val = a.stap * i;
+    el("line", {x1: L, x2: W - R, y1: y(val), y2: y(val), stroke: "var(--grid)"}, svg);
+    el("text", {x: L - 6, y: y(val) + 4, "text-anchor": "end"}, svg).textContent = num(val, a.dec);
+  }
+  // dagen
+  uren.forEach(u => {
+    const d = new Date(u.ts * 1000);
+    if (d.getHours() !== 0) return;
+    el("line", {x1: x(u.ts), x2: x(u.ts), y1: T, y2: H - B, stroke: "var(--grid)"}, svg);
+    if (!smal || d.getDate() % 2 === 0)
+      el("text", {x: x(u.ts + 43200), y: H - 8, "text-anchor": "middle"}, svg).textContent = `${WD[d.getDay()]} ${d.getDate()}`;
+  });
+  const mid = u => u.ts + 1800;
+  // band
+  el("path", {d: "M" + uren.map(u => `${x(mid(u))},${y(u[soort].hoog)}`).join(" L") + " L" + uren.slice().reverse().map(u => `${x(mid(u))},${y(u[soort].laag)}`).join(" L") + " Z",
+              fill: KLEUR[soort], "fill-opacity": .16}, svg);
+  // temperatuur (rechter as)
+  if (v.weer) {
+    const temps = uren.map(u => u.temp).filter(tp => tp != null);
+    const tmin = Math.floor(Math.min(...temps) - 1), tmax = Math.ceil(Math.max(...temps) + 1);
+    const yt = tp => T + (H - T - B) * (1 - (tp - tmin) / (tmax - tmin));
+    el("path", {d: "M" + uren.filter(u => u.temp != null).map(u => `${x(mid(u))},${yt(u.temp)}`).join(" L"), fill: "none",
+                stroke: "var(--text2)", "stroke-width": 1.2, "stroke-dasharray": "1 3", "stroke-linecap": "round"}, svg);
+    [tmin, Math.round((tmin + tmax) / 2), tmax].forEach(tp =>
+      el("text", {x: W - R + 5, y: yt(tp) + 4, style: "font-size:10px"}, svg).textContent = tp + "°");
+  }
+  // voorspeld
+  el("path", {d: "M" + uren.map(u => `${x(mid(u))},${y(u[soort].voorspeld)}`).join(" L"), fill: "none", stroke: "var(--text)",
+              "stroke-width": 1.4, "stroke-dasharray": "4 3", "stroke-opacity": .75}, svg);
+  // echt
+  const echt = uren.filter(u => u[soort].echt != null);
+  if (echt.length) el("path", {d: "M" + echt.map(u => `${x(mid(u))},${y(u[soort].echt)}`).join(" L"), fill: "none", stroke: KLEUR[soort], "stroke-width": 2, "stroke-linejoin": "round"}, svg);
+  // nu
+  el("line", {x1: x(nu), x2: x(nu), y1: T - 4, y2: H - B, stroke: "var(--text)", "stroke-opacity": .6}, svg);
+  el("text", {x: x(nu), y: T - 6, "text-anchor": "middle", style: "fill:var(--text);font-weight:600"}, svg).textContent = "nu";
+  el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
+
+  const cross = el("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-opacity": 0}, svg);
+  const hit = el("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"}, svg);
+  hit.addEventListener("mousemove", ev => {
+    const box = svg.getBoundingClientRect();
+    const pos = Math.min(uren.length - 1, Math.max(0, Math.floor((((ev.clientX - box.left) / box.width * W) - L) / (W - L - R) * uren.length)));
+    const u = uren[pos], q = u[soort], d = new Date(u.ts * 1000), e = EENHEID[soort], dec = soort === "gas" ? 3 : 2;
+    cross.setAttribute("x1", x(mid(u))); cross.setAttribute("x2", x(mid(u))); cross.setAttribute("stroke-opacity", .5);
+    toonTip(ev, `<b>${d.toLocaleDateString("nl-NL", {weekday: "short", day: "numeric", month: "short"})} ${uurLabel(d.getHours())}:00 – ${uurLabel((d.getHours() + 1) % 24)}:00</b>`
+      + (u.temp != null ? ` · ${num(u.temp)} °C` : "") + "<br>"
+      + (q.echt != null ? `Echt: <b>${num(q.echt, dec)} ${e}</b><br>` : "")
+      + `Voorspeld: ${q.echt != null ? "" : "<b>"}${num(q.voorspeld, dec)} ${e}${q.echt != null ? "" : "</b>"}`
+      + `<br><span style="opacity:.75">waarschijnlijk tussen ${num(q.laag, dec)} en ${num(q.hoog, dec)} ${e}</span>`);
+  });
+  hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
+  container.replaceChildren(svg);
 }
 
 

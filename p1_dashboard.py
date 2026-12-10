@@ -35,6 +35,8 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import voorspelling
+
 MAP = os.path.dirname(os.path.abspath(__file__))
 DEMO = "--demo" in sys.argv
 DB_PAD = os.path.join(MAP, "demo_data.db" if DEMO else "p1_data.db")
@@ -84,6 +86,7 @@ def maak_tabellen(db):
         db.execute("ALTER TABLE standen ADD COLUMN import_t1 REAL")
         db.execute("ALTER TABLE standen ADD COLUMN import_t2 REAL")
     db.commit()
+    voorspelling.maak_tabellen(db)  # weer per uur en bewaarde voorspellingen
 
 
 # ---------------------------------------------------------------- database: controleren, herstellen, back-ups
@@ -558,15 +561,22 @@ def maak_demo_data():
             return
     print("Demo data aanmaken...")
     random.seed(1)
-    start = datetime.combine(date.today() - timedelta(days=12), datetime.min.time())
+    start = datetime.combine(date.today() - timedelta(days=45), datetime.min.time())
     nu = datetime.now()
     imp, exp, gas = 12000.0, 0.0, 4500.0
     t, rijen = start, []
     while t <= nu:
         u = t.hour + t.minute / 60
-        kw = 0.25 + 0.6 * math.exp(-((u - 8) ** 2) / 2) + 1.2 * math.exp(-((u - 19) ** 2) / 4)
-        imp += kw * random.uniform(0.7, 1.3) / 12
-        gas += (0.12 if 6 <= u <= 22 else 0.04) * random.uniform(0.6, 1.4) / 12
+        sec = t.timestamp()
+        weekend = t.weekday() >= 5
+        temp = voorspelling.demo_temp(sec - 4 * 3600)  # huis reageert vertraagd op de buitentemperatuur
+        donker = max(0.0, 1 - voorspelling.demo_straling(sec) / 150)
+        kw = 0.22 + 0.6 * math.exp(-((u - (9 if weekend else 7.5)) ** 2) / 2) + 1.0 * math.exp(-((u - 19) ** 2) / 4)
+        kw += (0.25 * donker if 16 <= u < 23 else 0) + (0.3 if weekend and 11 <= u < 17 else 0)
+        imp += kw * random.uniform(0.6, 1.4) / 12
+        stook = max(0.0, 15.5 - temp) * (0.035 if 6 <= u < 23 else 0.012)
+        warm_water = 0.25 if (7 <= u < 8 and not weekend) or (9 <= u < 10 and weekend) or 18 <= u < 19 else 0.01
+        gas += (stook + warm_water) * random.uniform(0.5, 1.5) / 12
         rijen.append((int(t.timestamp()), round(imp, 3), round(exp, 3), round(gas, 3), "meter"))
         t += timedelta(minutes=5)
     # meterstanden op de 1e van eerdere maanden (alsof ze uit een CSV-export komen)
@@ -587,6 +597,12 @@ def maak_demo_data():
     with db_lock:
         db.executemany("INSERT OR REPLACE INTO standen (ts, import_kwh, export_kwh, gas_m3, bron) VALUES (?,?,?,?,?)", rijen)
         db.commit()
+    zet_demo_weer()
+
+
+def zet_demo_weer():
+    nu = time.time()
+    voorspelling.bewaar_weer(db, db_lock, voorspelling.demo_weer_rijen(nu - 400 * 86400, nu + 16 * 86400, nu))
 
 
 # ---------------------------------------------------------------- berekeningen
@@ -836,7 +852,7 @@ def samenvatting(maand_param=None):
         "facturen": facturen_lijst(),
         "gisteren": gis,
         "uren": uren,
-        "maand": maand_data(data, jaar, maand),
+        "maand": verrijk_maand(maand_data(data, jaar, maand)),
         "maanden": maandoverzicht(data),
         "handmatig": [{"ts": r[0], "datum": date.fromtimestamp(r[0]).isoformat(), "stroom": r[1], "gas": r[2]} for r in handmatig],
         "csv": {"van": date.fromtimestamp(csv_info[0]).isoformat(), "tot": date.fromtimestamp(csv_info[1]).isoformat(),
@@ -849,8 +865,16 @@ def deze_maand():
     laad_perioden()
     data = laad_standen()
     vandaag = date.today()
-    m = maand_data(data, vandaag.year, vandaag.month)
+    m = verrijk_maand(maand_data(data, vandaag.year, vandaag.month))
     m["dagen"] = [{"dag": r["dag"], "kosten": r["kosten"]} for r in m["dagen"]]
+    m.pop("voorspelling", None)
+    v = VOORSPELLING["waarde"]
+    if v and not v.get("te_weinig"):
+        morgen = next((d for d in v["dagen"] if d["vooruit"] == 1), None)
+        if morgen:
+            m["morgen"] = {k: morgen[k] for k in ("datum", "temp", *v["soorten"])}
+            m["morgen"]["kosten"] = round(stroom_kosten(morgen["stroom"]["voorspeld"], 0, date.fromisoformat(morgen["datum"]))
+                                          + (gas_kosten(morgen["gas"]["voorspeld"], date.fromisoformat(morgen["datum"])) if "gas" in morgen else 0), 2)
     with db_lock:
         laatste = db.execute("SELECT MAX(ts) FROM standen WHERE bron = 'meter' AND ts >= ?", (VROEGSTE_TS,)).fetchone()[0]
     return {"demo": DEMO, "heeft_gas": bool(data[3][0]), "maand": m,
@@ -1180,17 +1204,9 @@ def weer():
     if _WEER["waarde"] and time.time() - _WEER["moment"] < 1800:
         return _WEER["waarde"]
     try:
-        if CFG.get("latitude") is not None:
-            lat, lon, naam = CFG["latitude"], CFG["longitude"], plaats or "Thuis"
-        else:
-            if not _WEER["plaats"]:
-                from urllib.parse import quote
-                g = haal_json(f"https://geocoding-api.open-meteo.com/v1/search?name={quote(plaats)}&count=1&language=nl")
-                if not g.get("results"):
-                    return {"fout": f"Woonplaats '{plaats}' niet gevonden. Controleer de spelling in config.json."}
-                r = g["results"][0]
-                _WEER["plaats"] = (r["latitude"], r["longitude"], r["name"])
-            lat, lon, naam = _WEER["plaats"]
+        lat, lon, naam = locatie()
+        if lat is None:
+            return {"fout": f"Woonplaats '{plaats}' niet gevonden. Controleer de spelling in config.json."}
         url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
                "&current=temperature_2m,weather_code,wind_speed_10m"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"
@@ -1219,6 +1235,23 @@ def weer():
         return {"fout": f"Weer niet op te halen: {e}"}
 
 
+def locatie():
+    """(breedte, lengte, naam) van de woonplaats; (None, None, None) als die er niet is of niet gevonden wordt."""
+    plaats = (CFG.get("woonplaats") or "").strip()
+    if CFG.get("latitude") is not None:
+        return CFG["latitude"], CFG["longitude"], plaats or "Thuis"
+    if not plaats:
+        return None, None, None
+    if not _WEER["plaats"]:
+        from urllib.parse import quote
+        g = haal_json(f"https://geocoding-api.open-meteo.com/v1/search?name={quote(plaats)}&count=1&language=nl")
+        if not g.get("results"):
+            return None, None, None
+        r = g["results"][0]
+        _WEER["plaats"] = (r["latitude"], r["longitude"], r["name"])
+    return _WEER["plaats"]
+
+
 def zet_woonplaats(plaats):
     """Woonplaats opslaan in config.json (vanaf de homepage), zonder herstart."""
     CFG["woonplaats"] = plaats.strip()
@@ -1230,6 +1263,7 @@ def zet_woonplaats(plaats):
         json.dump(bestand, f, indent=2, ensure_ascii=False)
     os.replace(CONFIG_PAD + ".tmp", CONFIG_PAD)
     _WEER.update(moment=0, waarde=None, plaats=None)
+    VOORSPELLING["weer_moment"] = 0  # nieuwe plek: weer voor de voorspelling opnieuw ophalen
     return weer()
 
 
@@ -1277,6 +1311,84 @@ def demo_weer():
     uren = [((middernacht + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M"), regen.get(h, 0.0)) for h in range(7 * 24)]
     voeg_regen_toe(w, uren)
     return w
+
+
+# ---------------------------------------------------------------- voorspelling (weer + patronen, zie voorspelling.py)
+VOORSPELLING = {"waarde": None, "moment": 0, "weer_moment": 0, "weer_bron": None, "fout": None, "duur": None}
+
+
+def uurverbruik_functie(data):
+    def uurverbruik(t0, t1):
+        s, gs = verschil(data, t0, t1, 1)
+        g, gg = verschil(data, t0, t1, 3)
+        return {"stroom": s, "gas": g, "geschat": gs or gg or s is None}
+    return uurverbruik
+
+
+def maak_voorspelling():
+    nu = time.time()
+    data = laad_standen()
+    if DEMO:
+        zet_demo_weer()
+        VOORSPELLING["weer_bron"] = "KNMI"
+    elif nu - VOORSPELLING["weer_moment"] > 3600:  # weer elk uur verversen
+        try:
+            lat, lon, _ = locatie()
+            if lat is not None:
+                eerste = min(data[1][0][:1] + data[3][0][:1], default=None)
+                VOORSPELLING["weer_bron"] = voorspelling.haal_weer(db, db_lock, haal_json, lat, lon, eerste)
+            VOORSPELLING["weer_moment"] = nu
+        except Exception as e:
+            print(f"Weer voor de voorspelling niet op te halen: {e}", flush=True)
+    weer_data = voorspelling.laad_weer(db, db_lock, nu - (voorspelling.TRAIN_DAGEN + 1) * 86400, nu + 40 * 86400)
+    v = voorspelling.bereken(uurverbruik_functie(data), weer_data, nu, VOORSPELLING["weer_bron"])
+    if not v.get("te_weinig"):
+        voorspelling.bewaar_voorspellingen(db, db_lock, v, nu)
+    return v
+
+
+def voorspel_lus():
+    time.sleep(5)
+    while True:
+        start = time.time()
+        try:
+            v = maak_voorspelling()
+            VOORSPELLING.update(waarde=v, moment=time.time(), fout=None, duur=round(time.time() - start, 1))
+            print(f"{datetime.now():%H:%M} voorspelling bijgewerkt ({time.time() - start:.1f} s)", flush=True)
+        except Exception as e:
+            VOORSPELLING["fout"] = f"{type(e).__name__}: {e}"
+            print(f"Voorspelling mislukt:\n{traceback.format_exc()}", flush=True)
+        # elk kwartier opnieuw (nieuwe metingen); het weer zelf wordt maar elk uur opgehaald
+        time.sleep(15 * 60)
+
+
+def voorspelling_antwoord():
+    v = VOORSPELLING["waarde"]
+    if v is None:
+        return {"bezig": True, "fout": VOORSPELLING["fout"]}
+    import copy
+    v = voorspelling.voeg_bewaarde_toe(db, db_lock, copy.deepcopy(v))
+    nu = time.time()
+    v["uren"] = [u for u in v["uren"] if nu - 8 * 86400 <= u["ts"] < nu + 8 * 86400]  # per uur: een week terug en vooruit
+    return {**v, "berekend": datetime.fromtimestamp(VOORSPELLING["moment"]).isoformat(), "rekentijd_s": VOORSPELLING["duur"],
+            "plaats": None if DEMO else (CFG.get("woonplaats") or None)}
+
+
+def verrijk_maand(m):
+    """Lopende maand: verwachting uit het voorspelmodel (met band) in plaats van 'gemiddelde × dagen'."""
+    v = VOORSPELLING["waarde"]
+    if not m["lopend"] or not v or v.get("te_weinig"):
+        return m
+    try:
+        mv = voorspelling.maand_verwachting(v, m, lambda s, d: stroom_kosten(s, 0, d), gas_kosten, vast_per_dag, time.time())
+    except Exception as e:
+        print(f"Maandverwachting mislukt: {e}", flush=True)
+        return m
+    if mv:
+        m["verwachting_simpel"] = m["verwachting"]
+        m["verwachting"] = mv["verwachting"]
+        m["voorspelling"] = mv
+    return m
 
 
 # ---------------------------------------------------------------- agenda (geheime iCal-link van Google Agenda)
@@ -1513,6 +1625,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(agenda())
         elif url.path == "/api/weer":
             self.json(weer())
+        elif url.path == "/api/voorspelling":
+            self.json(voorspelling_antwoord())
         elif url.path == "/api/maand":
             self.json(deze_maand())
         elif url.path == "/api/samenvatting":
@@ -1606,6 +1720,7 @@ if __name__ == "__main__":
         threading.Thread(target=verzamel_lus, daemon=True).start()
         threading.Thread(target=backup_lus, daemon=True).start()
     threading.Thread(target=gezondheid_lus, daemon=True).start()
+    threading.Thread(target=voorspel_lus, daemon=True).start()
     poort = CFG.get("poort", 8080)
     print(f"Dashboard draait op http://localhost:{poort}  (stoppen: Ctrl+C)")
     ThreadingHTTPServer(("0.0.0.0", poort), Handler).serve_forever()

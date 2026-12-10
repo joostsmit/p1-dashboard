@@ -70,6 +70,7 @@ async function laadEnergie() {
       <div class="tegel-groot" style="margin-top:0">${eur(m.tot_nu)}</div>
       <div class="tegel-sub">Verwachting hele maand <b>${eur(m.verwachting)}</b> ·
         <span class="${kleur}">${eur(Math.abs(verschil))} ${verschil > 0 ? "boven" : "onder"} termijn</span></div>
+      ${m.morgen ? `<div class="tegel-sub">Morgen verwacht <b>${eur(m.morgen.kosten)}</b> · ${num(m.morgen.stroom.voorspeld)} kWh${m.morgen.gas ? ` · ${num(m.morgen.gas.voorspeld)} m³` : ""}${m.morgen.temp != null ? ` · ${num(m.morgen.temp)} °C` : ""}</div>` : ""}
       ${mini([["Stroom", num(m.stroom) + " kWh"], ...(r.heeft_gas ? [["Gas", num(m.gas) + " m³"]] : []),
               ["Gem. per dag", eur(m.dagen_met_data ? (m.kosten_stroom + m.kosten_gas + m.kosten_vast) / Math.max(m.vandaag, 1) : null)]])}
       ${sparkline(kosten, "var(--stroom)")}`,

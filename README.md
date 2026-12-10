@@ -77,6 +77,22 @@ Raakt de database beschadigd (bijvoorbeeld door een stroomstoring of een slechte
 dashboard zichzelf bij de start: het redt wat nog leesbaar is en vult aan uit de nieuwste back-up.
 Het beschadigde bestand blijft staan als `p1_data.kapot-....db`. Mist er daarna iets, lees dan de HomeWizard-exports opnieuw in.
 
+## Voorspelling
+
+Op de energiepagina staat een voorspelling van je stroom- en gasverbruik voor de komende dagen en de rest van de maand.
+De Pi leert van je eigen metingen per uur, samen met het weer (temperatuur, zon en wind van het KNMI via Open-Meteo):
+je vaste ritme (doordeweeks en weekend apart), hoeveel extra je stookt als het kouder wordt, wat wind en zon doen.
+Recente weken tellen zwaarder. Daarna rekent hij met de weersverwachting (verder dan ruim 2 weken: normaal weer).
+
+- De band om de voorspelling is 80% zeker: 8 van de 10 dagen valt het echte verbruik erbinnen.
+- **Voorspeld en echt**: elke avond wordt de voorspelling voor morgen bewaard, zodat je later ziet hoe goed hij was.
+- De verwachting van de maandrekening komt nu ook uit dit model (met band), in plaats van "gemiddelde × aantal dagen".
+- Extra inzichten: hoeveel gas je per graad kouder gebruikt, je stookgrens (als die te bepalen is) en je sluipverbruik.
+
+Het rekent elk kwartier opnieuw (een paar seconden op een Pi) en heeft geen extra pakketten nodig. Het weer is per uur opgeslagen
+in de database (tabel `weer_uur`); voor oudere metingen (bijv. uit een HomeWizard-export) wordt eenmalig het weerarchief opgehaald.
+Zonder woonplaats werkt de voorspelling ook, maar dan alleen op je patronen.
+
 ## Gezondheid van de Pi
 
 Op de homepage zie je in één tegel hoe het met de Pi gaat; klik erop voor de details (`/pi`): temperatuur, voeding (te lage spanning),
