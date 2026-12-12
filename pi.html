@@ -66,7 +66,8 @@ function piGrafiek(container, historie) {
   if (punten.length < 2) { container.innerHTML = `<div class="sub" style="padding:20px 0">Wordt elke 5 minuten bijgehouden; na een herstart begint de grafiek opnieuw.</div>`; return; }
   const W = breedte(container, 1040), H = 200, L = 40, R = W < 600 ? 16 : 40, T = 10, B = 24;
   const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
-  const t0 = punten[0][0], t1 = Math.max(punten[punten.length - 1][0], t0 + 3600);
+  // altijd de hele 24 uur tonen (tot nu), zodat een korte reeks er niet uitgerekt uitziet
+  const t1 = Math.max(Date.now() / 1000, punten[punten.length - 1][0]), t0 = t1 - 24 * 3600;
   const x = t => L + (W - L - R) * (t - t0) / (t1 - t0);
   const y = v => T + (H - T - B) * (1 - Math.min(v, 100) / 100);
   for (let v = 0; v <= 100; v += 25) {
@@ -80,8 +81,10 @@ function piGrafiek(container, historie) {
   }
   el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
   [[1, "var(--gas)"], [2, "var(--stroom)"]].forEach(([i, kleur]) => {
-    const p = punten.filter(h => h[i] != null);
-    if (p.length) el("path", {d: "M" + p.map(h => `${x(h[0])},${y(h[i])}`).join(" L"), fill: "none", stroke: kleur, "stroke-width": 2, "stroke-linejoin": "round"}, svg);
+    const p = punten.filter(h => h[i] != null && h[0] >= t0);
+    // lijn onderbreken waar de Pi uit stond (meer dan 15 minuten geen meting)
+    const d = p.map((h, j) => `${j && h[0] - p[j - 1][0] <= 900 ? "L" : "M"}${x(h[0])},${y(h[i])}`).join(" ");
+    if (p.length) el("path", {d, fill: "none", stroke: kleur, "stroke-width": 2, "stroke-linejoin": "round"}, svg);
   });
   const cross = el("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-opacity": 0}, svg);
   const hit = el("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"}, svg);

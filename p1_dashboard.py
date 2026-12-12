@@ -75,6 +75,13 @@ def maak_tabellen(db):
             gas REAL                  -- m3 volgens de factuur
         )"""
     )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS pi_historie (
+            ts INTEGER PRIMARY KEY,   -- unix tijd, elke 5 minuten
+            temp REAL,                -- temperatuur van de processor (°C)
+            belasting INTEGER         -- processor bezig (%)
+        )"""
+    )
     if "afronden" not in [r[1] for r in db.execute("PRAGMA table_info(tarieven)")]:
         # 1 = rekenen met hele kWh/m³ per telwerk, zoals de meeste leveranciers op de factuur
         db.execute("ALTER TABLE tarieven ADD COLUMN afronden INTEGER DEFAULT 1")
@@ -1022,9 +1029,25 @@ def gezondheid_lus():
                 zoek_updates()
             except Exception as e:
                 print(f"Updates zoeken mislukt: {e}", flush=True)
-        HISTORIE.append((int(time.time()), cpu_temp(), belasting()[0]))
+        punt = (int(time.time()), cpu_temp(), belasting()[0])
+        HISTORIE.append(punt)
         del HISTORIE[:-288]
+        try:
+            # ook in de database, zodat de grafiek een herstart (bijv. na Bijwerken) overleeft
+            with db_lock:
+                db.execute("INSERT OR REPLACE INTO pi_historie VALUES (?,?,?)", punt)
+                db.execute("DELETE FROM pi_historie WHERE ts < ?", (punt[0] - 86400,))
+                db.commit()
+        except sqlite3.Error as e:
+            print(f"Pi-historie opslaan mislukt: {e}", flush=True)
         time.sleep(300)
+
+
+def laad_pi_historie():
+    """Bij de start: de metingen van de afgelopen 24 uur terugzetten uit de database."""
+    with db_lock:
+        HISTORIE[:] = [tuple(r) for r in db.execute(
+            "SELECT ts, temp, belasting FROM pi_historie WHERE ts >= ? ORDER BY ts", (int(time.time()) - 86400,))]
 
 
 def gezondheid():
@@ -1756,6 +1779,7 @@ if __name__ == "__main__":
     else:
         threading.Thread(target=verzamel_lus, daemon=True).start()
         threading.Thread(target=backup_lus, daemon=True).start()
+    laad_pi_historie()
     threading.Thread(target=gezondheid_lus, daemon=True).start()
     threading.Thread(target=voorspel_lus, daemon=True).start()
     poort = CFG.get("poort", 8080)
