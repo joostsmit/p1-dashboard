@@ -42,6 +42,13 @@
     <div class="legend" id="legend-uur-vs"></div>
     <div id="chart-uur-vs"></div>
   </div>
+  <div class="card" id="card-leren" style="display:none">
+    <h3>Zelflerend: wordt de voorspelling beter?</h3>
+    <div class="sub">Afwijking per dag tussen voorspeld en echt (lager = beter) · lijn = gemiddelde van 7 dagen</div>
+    <div class="legend" id="legend-leren"></div>
+    <div id="chart-leren"></div>
+    <div id="tekst-leren" class="sub" style="margin-top:8px;line-height:1.6"></div>
+  </div>
   <details id="uitleg-voorspelling"><summary>Hoe werkt de voorspelling?</summary>
     <p>De Pi legt elk uur van je verbruik naast het weer van dat uur (temperatuur, zon en wind, van het KNMI via Open-Meteo).
     Daaruit leert hij je vaste ritme per uur (doordeweeks en in het weekend apart), hoeveel extra gas en stroom er nodig is
@@ -51,6 +58,11 @@
     dan rekent hij met normaal weer voor de tijd van het jaar.</p>
     <p>De <b>band</b> laat zien hoe zeker de voorspelling is: 8 van de 10 dagen hoort het echte verbruik daarbinnen te vallen.
     Hij is gebaseerd op hoe vaak het model er eerder naast zat, plus de onzekerheid van het weer (hoe verder vooruit, hoe breder).</p>
+    <p><b>Zelflerend</b>: hij leert op drie manieren steeds bij. Elk kwartier leert hij opnieuw met alle metingen tot nu.
+    Elke dag legt hij zijn eigen voorspelling van de avond ervoor naast het echte verbruik: zat hij er de laatste weken structureel
+    naast (bijvoorbeeld steeds te laag), dan stuurt hij bij; viel het echte verbruik te vaak buiten de band, dan maakt hij de band breder (of smaller als het andersom is).
+    En elke nacht probeert hij verschillende instellingen (hoe snel reageert je huis op kou, hoe zwaar tellen recente weken)
+    en houdt hij de instelling die de laatste weken het best voorspeld had. Dat gaat geleidelijk, zodat één rare dag niet alles omgooit.</p>
     <p><b>Voorspeld en echt</b>: elke avond bewaart de Pi zijn voorspelling voor morgen. De dag erna zie je die naast wat het echt werd.
     Voor dagen van vóór die tijd staat er een voorspelling "achteraf": berekend met het echte weer, door een model dat die dag zelf niet kende.</p>
   </details>
@@ -621,6 +633,9 @@ function tekenVoorspelling(v) {
   dagVs($("chart-vs-stroom"), terug, "stroom");
   if (heeftGas) dagVs($("chart-vs-gas"), terug, "gas");
 
+  // --- zelflerend
+  tekenLeren(v);
+
   // --- per uur
   uurVs($("chart-uur-vs"), v, uurSoort);
   $("legend-uur-vs").innerHTML =
@@ -747,6 +762,78 @@ function uurVs(container, v, soort) {
   });
   hit.addEventListener("mouseleave", () => { verbergTip(); cross.setAttribute("stroke-opacity", 0); });
   container.replaceChildren(svg);
+}
+
+// Zelflerend: afwijking per dag over de tijd, en wat hij geleerd heeft
+function tekenLeren(v) {
+  const l = v.leren;
+  if (!l) return;
+  $("card-leren").style.display = "";
+  const soorten = v.soorten;
+  $("legend-leren").innerHTML = soorten.map(s => `<span><i class="dot" style="background:${KLEUR[s]}"></i>${s === "gas" ? "Gas" : "Stroom"}</span>`).join("")
+    + `<span><i class="rond" style="background:var(--text2)"></i>vooraf voorspeld</span><span><i class="rond" style="border:1.5px solid var(--text2);box-sizing:border-box"></i>achteraf berekend</span>`;
+
+  const c = $("chart-leren");
+  const alle = soorten.flatMap(s => l.geschiedenis[s] || []);
+  if (alle.length < 2) { c.replaceChildren(); }
+  else {
+    const dagen = [...new Set(alle.map(x => x.dag))].sort();
+    const W = breedte(c, 1040), smal = W < 600, H = 200, L = 40, R = 10, T = 10, B = 24;
+    const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
+    const max = as(Math.min(60, Math.max(10, ...alle.map(x => x.afwijking_pct)))), y = p => T + (H - T - B) * (1 - Math.min(p, max.max) / max.max);
+    const x = dag => L + (W - L - R) * (dagen.indexOf(dag) + .5) / dagen.length;
+    for (let i = 0; i <= max.n; i++) {
+      const p = max.stap * i;
+      el("line", {x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: "var(--grid)"}, svg);
+      el("text", {x: L - 6, y: y(p) + 4, "text-anchor": "end"}, svg).textContent = p + "%";
+    }
+    const elke = Math.max(1, Math.ceil(dagen.length / (smal ? 5 : 10)));
+    dagen.forEach((d, i) => {
+      if (i % elke) return;
+      const dt = new Date(d);
+      el("text", {x: x(d), y: H - 8, "text-anchor": "middle"}, svg).textContent = `${dt.getDate()} ${MAANDEN[dt.getMonth()].slice(0, 3)}`;
+    });
+    soorten.forEach(s => {
+      const lst = l.geschiedenis[s] || [];
+      // gemiddelde van 7 dagen
+      const gem = lst.map((p, i) => { const w = lst.slice(Math.max(0, i - 6), i + 1); return [p.dag, w.reduce((a, q) => a + q.afwijking_pct, 0) / w.length]; });
+      if (gem.length > 1) el("path", {d: "M" + gem.map(([d, p]) => `${x(d)},${y(p)}`).join(" L"), fill: "none", stroke: KLEUR[s], "stroke-width": 2, "stroke-linejoin": "round"}, svg);
+      lst.forEach(p => {
+        const pt = el("circle", {cx: x(p.dag), cy: y(p.afwijking_pct), r: 3.2, fill: p.bron === "vooraf" ? KLEUR[s] : "var(--surface)", stroke: KLEUR[s], "stroke-width": 1.5, "fill-opacity": p.bron === "vooraf" ? .9 : 1}, svg);
+        pt.addEventListener("mousemove", ev => toonTip(ev, `<b>${new Date(p.dag).toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"})}</b> · ${s}<br>`
+          + `Echt: ${num(p.echt, DEC[s])} ${EENHEID[s]} · voorspeld: ${num(p.voorspeld, DEC[s])} ${EENHEID[s]}<br>Afwijking: <b>${num(p.afwijking_pct, 0)}%</b>`
+          + `<br><span style="opacity:.75">${p.bron === "vooraf" ? "voorspeld de avond ervoor" : "achteraf berekend"}</span>`));
+        pt.addEventListener("mouseleave", verbergTip);
+      });
+    });
+    el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
+    c.replaceChildren(svg);
+  }
+
+  // wat heeft hij geleerd?
+  const regels = [];
+  const t = l.training;
+  if (t) {
+    const wanneer = new Date(t.moment * 1000);
+    const vandaag = wanneer.toDateString() === new Date().toDateString();
+    regels.push(`<b>Laatste training</b>: ${vandaag ? "vandaag" : wanneer.toLocaleDateString("nl-NL", {weekday: "long"})} om ${wanneer.toLocaleTimeString("nl-NL", {hour: "2-digit", minute: "2-digit"})}`
+      + ` · ${t.geprobeerd} instellingen geprobeerd in ${num(t.duur_s, 0)} s${t.gewisseld ? " · <b>betere instelling gevonden</b>" : ""}`
+      + (l.trainingen > 1 ? ` · ${l.trainingen} nachten getraind, ${l.gewisseld}× bijgesteld` : ""));
+  }
+  const inst = l.instellingen;
+  if (inst) regels.push(`<b>Geleerd over je huis</b>: reageert met ongeveer ${inst.traagheid} uur vertraging op de buitentemperatuur · de laatste ${inst.halfwaarde} dagen tellen het zwaarst`);
+  const bij = l.bijsturing || {};
+  const delen = soorten.filter(s => bij[s]).map(s => {
+    const b = bij[s], naam = s === "gas" ? "gas" : "stroom";
+    const pct = Math.round((b.factor - 1) * 100);
+    const f = b.bron === "vooraf" ? (pct ? `${naam} ${pct > 0 ? "+" : ""}${pct}% (voorspelde de laatste weken te ${pct > 0 ? "laag" : "hoog"})` : `${naam} klopt gemiddeld`) : null;
+    const band = Math.abs(b.band - 1) >= .05 ? `band ${naam} ${b.band > 1 ? "breder" : "smaller"} (×${num(b.band, 2)})` : null;
+    return [f, band].filter(Boolean).join(", ");
+  }).filter(Boolean);
+  if (delen.length) regels.push(`<b>Bijsturing uit eigen fouten</b>: ${delen.join(" · ")}`);
+  const vooraf = soorten.some(s => bij[s] && bij[s].bron === "vooraf");
+  if (!vooraf) regels.push(`Er zijn nog maar weinig eigen voorspellingen bewaard. Na een paar dagen gaat hij ook bijsturen op zijn eigen fouten (dichte bolletjes in de grafiek).`);
+  $("tekst-leren").innerHTML = regels.join("<br>");
 }
 
 

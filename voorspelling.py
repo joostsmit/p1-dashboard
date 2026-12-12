@@ -25,7 +25,7 @@ Z80 = 1.2816            # 80% van de dagen valt binnen de band
 HALFWAARDE_DAGEN = 45   # een meting van 45 dagen geleden telt half zo zwaar als een van vandaag
 TRAIN_DAGEN = 365
 MIN_UREN = 72           # minder dan 3 dagen aan uurmetingen: nog geen voorspelling
-TERUG_DAGEN = 14        # zoveel dagen terug "voorspeld vs echt"
+TERUG_DAGEN = 28        # zoveel dagen terug "voorspeld vs echt" (en om van eigen fouten te leren)
 VOORUIT_DAGEN = 7
 TRAAGHEID_UUR = 8       # het huis reageert vertraagd op de buitentemperatuur
 
@@ -64,6 +64,12 @@ def maak_tabellen(db):
         ts INTEGER, soort TEXT, waarde REAL, laag REAL, hoog REAL, gemaakt INTEGER,
         PRIMARY KEY (ts, soort)
     )""")
+    kolommen = [r[1] for r in db.execute("PRAGMA table_info(voorspellingen)")]
+    for kolom in ("ruw", "sigma_ruw", "echt"):  # voor het leren van eigen fouten
+        if kolom not in kolommen:
+            db.execute(f"ALTER TABLE voorspellingen ADD COLUMN {kolom} REAL")
+    db.execute("CREATE TABLE IF NOT EXISTS leer_status (sleutel TEXT PRIMARY KEY, waarde TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS leer_log (moment INTEGER PRIMARY KEY, waarde TEXT)")
     db.commit()
 
 
@@ -173,9 +179,9 @@ def vul_weer_aan(weer, uren, nu):
     return aangevuld
 
 
-def gevoelstemp(weer, uren):
+def gevoelstemp(weer, uren, traagheid=TRAAGHEID_UUR):
     """Buitentemperatuur zoals het huis hem 'voelt': vertraagd (traagheid van muren en vloer)."""
-    a = 1 - math.exp(-1 / TRAAGHEID_UUR)
+    a = 1 - math.exp(-1 / traagheid)
     uit, vorige, vorige_t = {}, None, None
     for t in uren:
         w = weer.get(t)
@@ -315,7 +321,7 @@ def per_graad(c):
 
 
 # ---------------------------------------------------------------- alles samen
-def bereken(uurverbruik, weer, nu, weer_bron=None):
+def bereken(uurverbruik, weer, nu, weer_bron=None, instellingen=None):
     """
     uurverbruik(t0, t1) -> {"stroom": kWh of None, "gas": m3 of None, "geschat": bool}
     weer = {ts: {"temp", "straling", "wind", "verwacht"}}
@@ -349,10 +355,11 @@ def bereken(uurverbruik, weer, nu, weer_bron=None):
 
     weer_aan = sum(1 for t in gemeten if t in weer) >= MIN_UREN
     aangevuld = vul_weer_aan(weer, [t for t in uren if t >= nu_uur], nu) if weer_aan else 0
-    teff = gevoelstemp(weer, uren) if weer_aan else {}
+    inst = {"halfwaarde": HALFWAARDE_DAGEN, "traagheid": TRAAGHEID_UUR, **(instellingen or {})}
+    teff = gevoelstemp(weer, uren, inst["traagheid"]) if weer_aan else {}
 
     def gewicht(t):
-        return 0.5 ** ((nu - t) / DAG / HALFWAARDE_DAGEN)
+        return 0.5 ** ((nu - t) / DAG / inst["halfwaarde"])
 
     uitkomst = {"weer": weer_aan, "weer_bron": weer_bron if weer_aan else None, "soorten": {}}
     heeft_gas = any(v["gas"] for v in gemeten.values())
@@ -481,7 +488,7 @@ def bereken(uurverbruik, weer, nu, weer_bron=None):
         if verleden:
             afw = [abs(x[soort]["echt"] - x[soort]["voorspeld"]) / max(x[soort]["echt"], 1e-6) for x in verleden]
             binnen = sum(1 for x in verleden if x[soort]["laag"] <= x[soort]["echt"] <= x[soort]["hoog"])
-            inzicht[soort] = {"gem_afwijking_pct": round(100 * sum(afw) / len(afw)),
+            inzicht[soort] = {"gem_afwijking_pct": round(100 * sum(afw) / len(afw)), "_fout": sum(afw) / len(afw),
                               "binnen_band": binnen, "dagen": len(verleden)}
         else:
             inzicht[soort] = {}
@@ -496,7 +503,7 @@ def bereken(uurverbruik, weer, nu, weer_bron=None):
 
     return {"te_weinig": False, "weer": weer_aan, "weer_bron": uitkomst["weer_bron"], "normaal_weer_uren": aangevuld,
             "gemaakt": int(nu), "soorten": soorten, "uren": uur_rijen, "dagen": dagen, "inzicht": inzicht,
-            "uren_gemeten": len(gemeten)}
+            "uren_gemeten": len(gemeten), "instellingen": inst}
 
 
 # ---------------------------------------------------------------- de maand: verwachting met band
@@ -553,14 +560,15 @@ def bewaar_voorspellingen(db, lock, v, nu):
         if d["datum"] <= vandaag or d["vooruit"] > VOORUIT_DAGEN:
             continue
         for s in v["soorten"]:
-            dag_rijen.append((d["datum"], s, d[s]["voorspeld"], d[s]["laag"], d[s]["hoog"], int(nu)))
+            dag_rijen.append((d["datum"], s, d[s]["voorspeld"], d[s]["laag"], d[s]["hoog"], int(nu),
+                              d[s].get("ruw", d[s]["voorspeld"]), d[s].get("sigma_ruw", d[s].get("sigma"))))
     for r in v["uren"]:
         if r["ts"] < morgen_ts or r["ts"] >= morgen_ts + 2 * DAG:
             continue
         for s in v["soorten"]:
             uur_rijen.append((r["ts"], s, r[s]["voorspeld"], r[s]["laag"], r[s]["hoog"], int(nu)))
     with lock:
-        db.executemany("INSERT OR REPLACE INTO voorspellingen VALUES (?,?,?,?,?,?)", dag_rijen)
+        db.executemany("INSERT OR REPLACE INTO voorspellingen (dag, soort, waarde, laag, hoog, gemaakt, ruw, sigma_ruw) VALUES (?,?,?,?,?,?,?,?)", dag_rijen)
         db.executemany("INSERT OR REPLACE INTO voorspellingen_uur VALUES (?,?,?,?,?,?)", uur_rijen)
         db.execute("DELETE FROM voorspellingen_uur WHERE ts < ?", (int(nu - 60 * DAG),))
         db.commit()
@@ -626,3 +634,154 @@ def demo_weer_rijen(van, tot, nu):
         rijen.append((t, round(demo_temp(t), 1), round(demo_straling(t)), round(demo_wind(t)), 1 if t > nu else 0))
         t += UUR
     return rijen
+
+
+# ---------------------------------------------------------------- zelflerend
+# Drie manieren waarop de voorspelling steeds beter wordt:
+# 1. Elk kwartier opnieuw leren met alle metingen tot nu (recente weken tellen zwaarder).
+# 2. Leren van eigen fouten: de voorspelling van de avond ervoor wordt naast het echte verbruik gelegd.
+#    Zit hij er structureel naast (bijv. steeds te laag), dan stuurt hij bij. Klopt de band niet
+#    (te vaak of te weinig erbuiten), dan wordt de band breder of smaller.
+# 3. Elke nacht zelf de beste instellingen zoeken: hoe snel reageert het huis op kou, en hoe zwaar tellen
+#    recente weken? Hij probeert alles en houdt wat de laatste weken het best voorspeld had.
+KANDIDATEN = [{"halfwaarde": h, "traagheid": t} for h in (21, 45, 90) for t in (4, 8, 16)]
+LEER_DAGEN = 28        # fouten van de laatste 4 weken tellen mee
+LEER_HALFWAARDE = 10   # een fout van 10 dagen geleden telt half zo zwaar
+VOORZICHTIG = 7        # zoveel 'denkbeeldige' dagen zonder fout: bijsturen gaat geleidelijk
+
+
+def lees_status(db, lock, sleutel, standaard=None):
+    import json
+    with lock:
+        r = db.execute("SELECT waarde FROM leer_status WHERE sleutel = ?", (sleutel,)).fetchone()
+    return json.loads(r[0]) if r else standaard
+
+
+def zet_status(db, lock, sleutel, waarde):
+    import json
+    with lock:
+        db.execute("INSERT OR REPLACE INTO leer_status VALUES (?,?)", (sleutel, json.dumps(waarde)))
+        db.commit()
+
+
+def afstemmen(uurverbruik, weer, nu, weer_bron=None):
+    """Probeer alle instellingen en kies die met de kleinste fout op de laatste weken (zonder die dagen te kennen)."""
+    uitslagen = []
+    for inst in KANDIDATEN:
+        v = bereken(uurverbruik, dict(weer), nu, weer_bron, inst)
+        if v.get("te_weinig"):
+            return None
+        fouten = [v["inzicht"][s]["_fout"] for s in v["soorten"] if "_fout" in v["inzicht"][s]]
+        if fouten:
+            uitslagen.append((sum(fouten) / len(fouten), inst))
+    if not uitslagen:
+        return None
+    uitslagen.sort(key=lambda x: x[0])
+    return {"beste": uitslagen[0][1], "fout": uitslagen[0][0],
+            "alle": [{"fout": round(f, 4), **i} for f, i in uitslagen]}
+
+
+def kies_instellingen(huidig, uitslag):
+    """Alleen wisselen als het nieuwe echt beter is (2% minder fout), anders blijven: rustig en stabiel."""
+    if not uitslag:
+        return huidig
+    if not huidig:
+        return uitslag["beste"]
+    nu_fout = next((a["fout"] for a in uitslag["alle"]
+                    if a["halfwaarde"] == huidig["halfwaarde"] and a["traagheid"] == huidig["traagheid"]), None)
+    if nu_fout is None or uitslag["fout"] < 0.98 * nu_fout:
+        return uitslag["beste"]
+    return huidig
+
+
+def leer_van_fouten(db, lock, v, nu):
+    """Leg de bewaarde voorspellingen naast het echte verbruik en bepaal per soort:
+    - factor: structureel te hoog of te laag? (1,05 = de voorspelling was gemiddeld 5% te laag)
+    - band: klopt de onzekerheid? (>1 = band was te smal, <1 = te breed)"""
+    # het echte verbruik bij de bewaarde voorspellingen zetten (blijft bewaard, ook na 4 weken)
+    rijen = [(d[s]["echt"], d["datum"], s) for d in v["dagen"] for s in v["soorten"] if d[s]["echt"] is not None]
+    van = (date.fromtimestamp(nu) - timedelta(days=LEER_DAGEN)).isoformat()
+    with lock:
+        db.executemany("UPDATE voorspellingen SET echt = ? WHERE dag = ? AND soort = ?", rijen)
+        db.commit()
+        bewaard = db.execute("""SELECT dag, soort, echt, ruw, sigma_ruw FROM voorspellingen
+                                WHERE dag >= ? AND echt IS NOT NULL AND ruw > 0 AND sigma_ruw > 0""", (van,)).fetchall()
+    vandaag = date.fromtimestamp(nu)
+    gewicht = lambda dag: 0.5 ** ((vandaag - date.fromisoformat(dag)).days / LEER_HALFWAARDE)
+    uit = {}
+    for s in v["soorten"]:
+        lst = [(r[0], r[2], r[3], r[4]) for r in bewaard if r[1] == s]
+        bron = "vooraf"
+        if len(lst) < 5:
+            # nog weinig eigen voorspellingen bewaard: de band alvast afstellen op de 'achteraf'-voorspellingen
+            al = {x[0] for x in lst}
+            lst += [(d["datum"], d[s]["echt"], d[s]["voorspeld"], d[s].get("sigma"))
+                    for d in v["dagen"] if d[s]["echt"] is not None and d["datum"] not in al and d[s].get("sigma")]
+            bron = "achteraf"
+        if not lst:
+            uit[s] = {"factor": 1.0, "band": 1.0, "dagen": 0, "bron": None}
+            continue
+        n = len(lst)
+        g_tot = sum(gewicht(x[0]) for x in lst)
+        factor = 1.0
+        if bron == "vooraf":
+            # bijsturen alleen op echte vooraf-voorspellingen (achteraf kende het echte weer, dus andere fouten)
+            log_gem = sum(gewicht(dag) * math.log(max(echt, 1e-3 * ruw) / ruw) for dag, echt, ruw, sig in lst) / g_tot
+            factor = min(1.25, max(0.8, math.exp(log_gem * n / (n + VOORZICHTIG))))
+        z2 = sum(gewicht(dag) * ((echt - factor * ruw) / (factor * sig)) ** 2 for dag, echt, ruw, sig in lst) / g_tot
+        band = math.sqrt((n * z2 + VOORZICHTIG) / (n + VOORZICHTIG))
+        uit[s] = {"factor": round(factor, 3), "band": round(min(2.5, max(0.6, band)), 3), "dagen": n, "bron": bron}
+    return uit
+
+
+def pas_correctie_toe(v, corr, nu):
+    """Bijsturing toepassen op alles wat nog moet komen (de ruwe waarde blijft bewaard om later van te leren)."""
+    nu_uur = int(nu // UUR * UUR)
+    for d in v["dagen"]:
+        if d["vooruit"] < 0:
+            continue
+        for s in v["soorten"]:
+            c, q = corr.get(s), d[s]
+            if not c:
+                continue
+            q["ruw"], q["sigma_ruw"] = q["voorspeld"], q["sigma"]
+            q["voorspeld"] = round(q["voorspeld"] * c["factor"], 3)
+            q["sigma"] *= c["factor"] * c["band"]
+            q["sigma_weer"] *= c["factor"] * c["band"]
+            q["laag"] = round(max(0.0, q["voorspeld"] - Z80 * q["sigma"]), 3)
+            q["hoog"] = round(q["voorspeld"] + Z80 * q["sigma"], 3)
+    for u in v["uren"]:
+        if u["ts"] < nu_uur:
+            continue
+        for s in v["soorten"]:
+            c, q = corr.get(s), u[s]
+            if not c:
+                continue
+            half = (q["hoog"] - q["voorspeld"]) * c["factor"] * c["band"]
+            q["voorspeld"] = round(q["voorspeld"] * c["factor"], 4)
+            q["laag"] = round(max(0.0, q["voorspeld"] - half), 4)
+            q["hoog"] = round(q["voorspeld"] + half, 4)
+    v["bijsturing"] = corr
+    return v
+
+
+def geschiedenis(db, lock, v):
+    """Afwijking per dag over de hele tijd: zo zie je of de voorspelling beter wordt.
+    Vooraf (echt bewaard) waar dat kan, anders achteraf (berekend zonder die dag te kennen)."""
+    with lock:
+        rijen = db.execute("SELECT dag, soort, echt, waarde FROM voorspellingen WHERE echt IS NOT NULL AND waarde > 0 ORDER BY dag").fetchall()
+    uit = {s: {} for s in v["soorten"]}
+    for d in v["dagen"]:
+        for s in v["soorten"]:
+            if d[s]["echt"] is not None and d[s]["voorspeld"] > 0:
+                uit[s][d["datum"]] = {"dag": d["datum"], "echt": d[s]["echt"], "voorspeld": d[s]["voorspeld"], "bron": "achteraf"}
+    for dag, s, echt, waarde in rijen:
+        if s in uit:
+            uit[s][dag] = {"dag": dag, "echt": echt, "voorspeld": waarde, "bron": "vooraf"}
+    res = {}
+    for s, per in uit.items():
+        lst = [per[k] for k in sorted(per)][-365:]
+        for x in lst:
+            x["afwijking_pct"] = round(100 * abs(x["echt"] - x["voorspeld"]) / max(x["echt"], 1e-6), 1)
+        res[s] = lst
+    return res

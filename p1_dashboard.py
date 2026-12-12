@@ -1341,10 +1341,42 @@ def maak_voorspelling():
         except Exception as e:
             print(f"Weer voor de voorspelling niet op te halen: {e}", flush=True)
     weer_data = voorspelling.laad_weer(db, db_lock, nu - (voorspelling.TRAIN_DAGEN + 1) * 86400, nu + 40 * 86400)
-    v = voorspelling.bereken(uurverbruik_functie(data), weer_data, nu, VOORSPELLING["weer_bron"])
+    uurverbruik = uurverbruik_functie(data)
+    if nachtelijke_training_nodig(nu):
+        nachtelijke_training(uurverbruik, weer_data, nu)
+    instellingen = voorspelling.lees_status(db, db_lock, "instellingen")
+    v = voorspelling.bereken(uurverbruik, weer_data, nu, VOORSPELLING["weer_bron"], instellingen)
     if not v.get("te_weinig"):
+        # leren van eigen fouten: bijsturen als de voorspellingen van de afgelopen weken er structureel naast zaten
+        bijsturing = voorspelling.leer_van_fouten(db, db_lock, v, nu)
+        voorspelling.pas_correctie_toe(v, bijsturing, nu)
         voorspelling.bewaar_voorspellingen(db, db_lock, v, nu)
     return v
+
+
+def nachtelijke_training_nodig(nu):
+    laatste = voorspelling.lees_status(db, db_lock, "laatste_training")
+    vandaag = date.fromtimestamp(nu).isoformat()
+    return laatste is None or (laatste["datum"] != vandaag and datetime.fromtimestamp(nu).hour >= 3)
+
+
+def nachtelijke_training(uurverbruik, weer_data, nu):
+    """Elke nacht (na 3 uur): alle instellingen proberen en de beste houden. Duurt op een Pi hooguit een minuut."""
+    start = time.time()
+    uitslag = voorspelling.afstemmen(uurverbruik, weer_data, nu, VOORSPELLING["weer_bron"])
+    huidig = voorspelling.lees_status(db, db_lock, "instellingen")
+    gekozen = voorspelling.kies_instellingen(huidig, uitslag)
+    if gekozen:
+        voorspelling.zet_status(db, db_lock, "instellingen", gekozen)
+    verslag = {"datum": date.fromtimestamp(nu).isoformat(), "moment": int(nu), "duur_s": round(time.time() - start, 1),
+               "gekozen": gekozen, "gewisseld": bool(huidig and gekozen and gekozen != huidig),
+               "fout": round(uitslag["fout"], 4) if uitslag else None, "geprobeerd": len(uitslag["alle"]) if uitslag else 0}
+    voorspelling.zet_status(db, db_lock, "laatste_training", verslag)
+    with db_lock:
+        db.execute("INSERT OR REPLACE INTO leer_log VALUES (?,?)", (int(nu), json.dumps(verslag)))
+        db.execute("DELETE FROM leer_log WHERE moment < ?", (int(nu - 400 * 86400),))
+        db.commit()
+    print(f"Nachtelijke training: {verslag}", flush=True)
 
 
 def voorspel_lus():
@@ -1370,6 +1402,11 @@ def voorspelling_antwoord():
     v = voorspelling.voeg_bewaarde_toe(db, db_lock, copy.deepcopy(v))
     nu = time.time()
     v["uren"] = [u for u in v["uren"] if nu - 8 * 86400 <= u["ts"] < nu + 8 * 86400]  # per uur: een week terug en vooruit
+    with db_lock:
+        log = [json.loads(r[0]) for r in db.execute("SELECT waarde FROM leer_log ORDER BY moment")]
+    v["leren"] = {"geschiedenis": voorspelling.geschiedenis(db, db_lock, v), "bijsturing": v.pop("bijsturing", {}),
+                  "instellingen": v.get("instellingen"), "training": log[-1] if log else None,
+                  "trainingen": len(log), "gewisseld": sum(1 for x in log if x.get("gewisseld"))}
     return {**v, "berekend": datetime.fromtimestamp(VOORSPELLING["moment"]).isoformat(), "rekentijd_s": VOORSPELLING["duur"],
             "plaats": None if DEMO else (CFG.get("woonplaats") or None)}
 

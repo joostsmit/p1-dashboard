@@ -89,6 +89,14 @@ Recente weken tellen zwaarder. Daarna rekent hij met de weersverwachting (verder
 - De verwachting van de maandrekening komt nu ook uit dit model (met band), in plaats van "gemiddelde × aantal dagen".
 - Extra inzichten: hoeveel gas je per graad kouder gebruikt, je stookgrens (als die te bepalen is) en je sluipverbruik.
 
+**Zelflerend.** De voorspelling wordt vanzelf steeds beter:
+1. elk kwartier leert hij opnieuw met alle metingen tot nu (recente weken tellen zwaarder);
+2. elke dag legt hij zijn voorspelling van de avond ervoor naast het echte verbruik. Zat hij er de laatste weken structureel naast,
+   dan stuurt hij bij; viel het echte verbruik te vaak (of te weinig) buiten de band, dan past hij de band aan. Geleidelijk, zodat één rare dag niets omgooit;
+3. elke nacht na 3 uur probeert hij 9 instellingen (hoe snel reageert het huis op kou, hoe zwaar tellen recente weken) en houdt hij de beste.
+
+Onder **Zelflerend** op de energiepagina zie je de afwijking per dag over de tijd (wordt hij beter?) en wat hij geleerd heeft.
+
 Het rekent elk kwartier opnieuw (een paar seconden op een Pi) en heeft geen extra pakketten nodig. Het weer is per uur opgeslagen
 in de database (tabel `weer_uur`); voor oudere metingen (bijv. uit een HomeWizard-export) wordt eenmalig het weerarchief opgehaald.
 Zonder woonplaats werkt de voorspelling ook, maar dan alleen op je patronen.
