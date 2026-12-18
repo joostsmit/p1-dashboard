@@ -33,6 +33,8 @@
     <span id="versie"></span>
     <button id="bijwerken">Bijwerken</button>
     <span id="melding-bijwerken"></span>
+    <button id="controleren">Updates nu controleren</button>
+    <span id="melding-controleren"></span>
   </div>
 </main>
 <div class="tip" id="tip"></div>
@@ -135,6 +137,18 @@ $("bijwerken").onclick = async () => {
     }
     m.innerHTML = `<span class="bad">Het dashboard komt niet terug. Kijk op de Pi: sudo systemctl status p1-dashboard</span>`;
   } catch (e) { m.innerHTML = `<span class="bad">Fout: ${e.message}</span>`; knop.disabled = false; }
+};
+
+$("controleren").onclick = async () => {
+  const knop = $("controleren"), m = $("melding-controleren");
+  knop.disabled = true; m.textContent = "Bezig met controleren...";
+  try {
+    const r = await (await fetch("/api/updates", {method: "POST"})).json();
+    m.innerHTML = !r.ok ? `<span class="bad">Kan apt niet uitlezen</span>`
+      : `<span class="good">${r.aantal === 0 ? "Alles bijgewerkt" : r.aantal + " update(s) klaar"}</span>`;
+    await laadGezondheid();
+  } catch (e) { m.innerHTML = `<span class="bad">Fout: ${e.message}</span>`; }
+  knop.disabled = false;
 };
 
 let vorigeBreedte = window.innerWidth, wachtOpBreedte;

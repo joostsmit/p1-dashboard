@@ -1068,43 +1068,73 @@ def duur(sec):
     return f"{m} min"
 
 
-UPDATES = {"moment": 0, "waarde": None}
+UPDATES = {"moment": 0, "waarde": None, "handtekening": None}
+UPDATES_LOCK = threading.Lock()
 
 
-def zoek_updates():
+def apt_handtekening():
+    """Iets dat verandert zodra er pakketten geïnstalleerd worden (dpkg-status), de pakketlijst ververst is
+    (apt update) of een herstart nodig wordt. Kost bijna niets: alleen bestandsdatums lezen."""
+    def datum(pad):
+        try:
+            return os.path.getmtime(pad)
+        except OSError:
+            return None
+    return (datum("/var/lib/dpkg/status"), datum("/var/lib/apt/lists"), os.path.exists("/var/run/reboot-required"))
+
+
+def zoek_updates(met_dashboard=True):
     """Welke systeem-updates klaarstaan (apt, zonder iets te installeren) en of het dashboard zelf een nieuwe versie heeft.
     De pakketlijst wordt door Raspberry Pi OS zelf elke dag ververst (apt-daily); wij lezen alleen."""
-    w = {"aantal": None, "beveiliging": 0, "pakketten": [], "herstart_nodig": os.path.exists("/var/run/reboot-required"),
-         "lijst_datum": None, "dashboard": None}
-    try:
-        r = subprocess.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade"],
-                           capture_output=True, text=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
-        if r.returncode == 0:
-            regels = [l for l in r.stdout.splitlines() if l.startswith("Inst ")]
-            w["aantal"] = len(regels)
-            w["beveiliging"] = sum("-security" in l for l in regels)
-            w["pakketten"] = [l.split()[1] for l in regels]
-        lijsten = glob.glob("/var/lib/apt/lists/*_Packages") + glob.glob("/var/lib/apt/lists/*_InRelease")
-        if lijsten:
-            w["lijst_datum"] = max(os.path.getmtime(f) for f in lijsten)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    if os.path.isdir(os.path.join(MAP, ".git")):
+    with UPDATES_LOCK:
+        handtekening = apt_handtekening()
+        vorige = UPDATES["waarde"] or {}
+        w = {"aantal": None, "beveiliging": 0, "pakketten": [], "herstart_nodig": handtekening[2],
+             "lijst_datum": None, "dashboard": vorige.get("dashboard")}
         try:
-            git("fetch", "-q", "origin", "main")
-            w["dashboard"] = len(git("log", "--format=%h", "HEAD..origin/main").split())
-        except Exception:
+            r = subprocess.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade"],
+                               capture_output=True, text=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
+            if r.returncode == 0:
+                regels = [l for l in r.stdout.splitlines() if l.startswith("Inst ")]
+                w["aantal"] = len(regels)
+                w["beveiliging"] = sum("-security" in l for l in regels)
+                w["pakketten"] = [l.split()[1] for l in regels]
+            lijsten = glob.glob("/var/lib/apt/lists/*_Packages") + glob.glob("/var/lib/apt/lists/*_InRelease")
+            if lijsten:
+                w["lijst_datum"] = max(os.path.getmtime(f) for f in lijsten)
+        except (OSError, subprocess.SubprocessError):
             pass
-    UPDATES.update(moment=time.time(), waarde=w)
+        if met_dashboard and os.path.isdir(os.path.join(MAP, ".git")):
+            try:
+                git("fetch", "-q", "origin", "main")
+                w["dashboard"] = len(git("log", "--format=%h", "HEAD..origin/main").split())
+            except Exception:
+                pass
+        UPDATES.update(moment=time.time(), waarde=w, handtekening=handtekening)
+        return w
+
+
+def updates_lus():
+    """Elke 6 uur alles controleren, en meteen opnieuw zodra apt of dpkg iets verandert
+    (bijv. na 'sudo apt full-upgrade'). We wachten tot het een halve minuut stil is, zodat
+    we niet midden in een installatie tellen."""
+    gezien, sinds = None, 0
+    while True:
+        try:
+            nu = apt_handtekening()
+            if nu != gezien:
+                gezien, sinds = nu, time.time()
+            if time.time() - UPDATES["moment"] > 6 * 3600:
+                zoek_updates()
+            elif UPDATES["handtekening"] is not None and nu != UPDATES["handtekening"] and time.time() - sinds >= 30:
+                zoek_updates(met_dashboard=False)
+        except Exception as e:
+            print(f"Updates zoeken mislukt: {e}", flush=True)
+        time.sleep(10)
 
 
 def gezondheid_lus():
     while True:
-        if time.time() - UPDATES["moment"] > 6 * 3600:  # elke 6 uur kijken of er updates zijn
-            try:
-                zoek_updates()
-            except Exception as e:
-                print(f"Updates zoeken mislukt: {e}", flush=True)
         punt = (int(time.time()), cpu_temp(), belasting()[0])
         HISTORIE.append(punt)
         del HISTORIE[:-288]
@@ -1811,6 +1841,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"ok": True, **zet_agenda_link(json.loads(body)["link"])})
             elif url.path == "/api/bijwerken":
                 self.json({"ok": True, **bijwerken()})
+            elif url.path == "/api/updates":
+                w = zoek_updates()
+                self.json({"ok": w["aantal"] is not None, "aantal": w["aantal"], "dashboard": w["dashboard"]})
             elif url.path == "/api/import":
                 start = time.time()
                 r = importeer_csv(body.decode("utf-8", errors="replace"))
@@ -1863,6 +1896,7 @@ if __name__ == "__main__":
         threading.Thread(target=backup_lus, daemon=True).start()
     laad_pi_historie()
     threading.Thread(target=gezondheid_lus, daemon=True).start()
+    threading.Thread(target=updates_lus, daemon=True).start()
     threading.Thread(target=voorspel_lus, daemon=True).start()
     poort = CFG.get("poort", 8080)
     print(f"Dashboard draait op http://localhost:{poort}  (stoppen: Ctrl+C)")
