@@ -1,6 +1,6 @@
 # Thuis-dashboard (P1 energie + Raspberry Pi)
 
-Thuis-dashboard met een homepage met tegels: energie van deze maand en de gezondheid van de Pi. Klik op een tegel voor de details.
+Thuis-dashboard in app-stijl (donker thema). Bovenaan zie je je verbruik met grote getallen en grafieken voor stroom en gas; met de periodekiezer onderaan kies je Nu, Dag, Week, Maand of Jaar (pijltjes = vorige/volgende). Daaronder tegels voor het weer, de maandrekening, de agenda en de Pi. Klik op een tegel voor de details.
 Het energie-overzicht (`/energie`) is voor de HomeWizard P1 meter: verbruik van gisteren (per uur), de opbouw van je maandrekening
 en eerdere maanden. Draait op bijvoorbeeld een Raspberry Pi, alleen standaard Python nodig.
 

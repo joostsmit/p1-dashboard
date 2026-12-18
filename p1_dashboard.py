@@ -888,6 +888,82 @@ def deze_maand():
             "laatste_meting": datetime.fromtimestamp(laatste).isoformat() if laatste is not None else None}
 
 
+# ---------------------------------------------------------------- periodekiezer (homepage)
+MAAND_KORT = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
+MAAND_LANG = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus",
+              "september", "oktober", "november", "december"]
+
+
+def periode_grenzen(soort, stap):
+    """Begin, eind, titel en vakjes (begin, eind, label) van een periode. stap 0 = nu, -1 = de vorige, enz."""
+    vandaag = date.today()
+    if soort == "dag":
+        d = vandaag + timedelta(days=stap)
+        titel = {0: "Vandaag", -1: "Gisteren"}.get(stap, f"{d.day} {MAAND_KORT[d.month - 1]} {d.year}")
+        begin = datetime.combine(d, datetime.min.time())
+        vakjes = [(begin + timedelta(minutes=15 * i), begin + timedelta(minutes=15 * (i + 1))) for i in range(96)]
+        return begin, begin + timedelta(days=1), titel, [(a, b, f"{a:%H:%M}") for a, b in vakjes]
+    if soort == "week":
+        maandag = vandaag - timedelta(days=vandaag.weekday()) + timedelta(weeks=stap)
+        zondag = maandag + timedelta(days=6)
+        titel = {0: "Deze week", -1: "Vorige week"}.get(
+            stap, f"{maandag.day} {MAAND_KORT[maandag.month - 1]} – {zondag.day} {MAAND_KORT[zondag.month - 1]}")
+        begin = datetime.combine(maandag, datetime.min.time())
+        dagnamen = ["ma", "di", "wo", "do", "vr", "za", "zo"]
+        vakjes = [(begin + timedelta(hours=i), begin + timedelta(hours=i + 1)) for i in range(7 * 24)]
+        return begin, begin + timedelta(days=7), titel, [(a, b, f"{dagnamen[a.weekday()]} {a:%H:%M}") for a, b in vakjes]
+    if soort == "maand":
+        m = vandaag.year * 12 + vandaag.month - 1 + stap
+        jaar, maand = divmod(m, 12)
+        begin = datetime(jaar, maand + 1, 1)
+        n = calendar.monthrange(jaar, maand + 1)[1]
+        titel = {0: "Deze maand"}.get(stap, f"{MAAND_LANG[maand]} {jaar}".capitalize())
+        vakjes = [(begin + timedelta(days=i), begin + timedelta(days=i + 1)) for i in range(n)]
+        return begin, begin + timedelta(days=n), titel, [(a, b, f"{a.day} {MAAND_KORT[a.month - 1]}") for a, b in vakjes]
+    if soort == "jaar":
+        jaar = vandaag.year + stap
+        titel = {0: "Dit jaar"}.get(stap, str(jaar))
+        vakjes = [(datetime(jaar, m, 1), datetime(jaar + m // 12, m % 12 + 1, 1)) for m in range(1, 13)]
+        return datetime(jaar, 1, 1), datetime(jaar + 1, 1, 1), titel, [(a, b, MAAND_KORT[a.month - 1]) for a, b in vakjes]
+    raise ValueError("onbekende periode")
+
+
+def periode_overzicht(soort, stap):
+    """Verbruik en kosten van één periode, met een reeks vakjes voor de grafiek (homepage)."""
+    stap = min(0, stap)
+    laad_perioden()
+    data = laad_standen()
+    begin, eind, titel, vakjes = periode_grenzen(soort, stap)
+    nu = time.time()
+    reeks = []
+    for a, b, label in vakjes:
+        t0, t1 = a.timestamp(), b.timestamp()
+        if t0 >= nu:
+            reeks.append({"label": label, "stroom": None, "terug": None, "gas": None})
+            continue
+        reeks.append({"label": label, **{k: v for k, v in periode(data, t0, min(t1, nu)).items() if k != "geschat"}})
+    # totalen en kosten per dag (tarieven kunnen per dag verschillen); zonder vaste kosten
+    tot = {"stroom": 0.0, "terug": 0.0, "gas": 0.0, "kosten_stroom": 0.0, "kosten_gas": 0.0}
+    heeft = False
+    d = begin.date()
+    while d < eind.date() and d <= date.today():
+        p = periode(data, ts(d), min(ts(d + timedelta(days=1)), nu))
+        if p["stroom"] is not None or p["gas"] is not None:
+            heeft = True
+            for k in ("stroom", "terug", "gas"):
+                tot[k] += p[k] or 0
+            tot["kosten_stroom"] += stroom_kosten(p["stroom"], p["terug"], d)
+            tot["kosten_gas"] += gas_kosten(p["gas"], d)
+        d += timedelta(days=1)
+    tot = {k: round(v, 3 if k in ("stroom", "terug", "gas") else 2) for k, v in tot.items()} if heeft else {k: None for k in tot}
+    tot["kosten"] = None if not heeft else round(tot["kosten_stroom"] + tot["kosten_gas"], 2)
+    eerste = min([t[0] for t in (data[1][0], data[3][0]) if t] or [nu])
+    return {"demo": DEMO, "soort": soort, "stap": stap, "titel": titel, "heeft_gas": bool(data[3][0]),
+            "van": begin.isoformat(), "tot": eind.isoformat(), "vorige_kan": begin.timestamp() > eerste,
+            "vakje_uren": (vakjes[0][1] - vakjes[0][0]).total_seconds() / 3600 if soort in ("dag", "week") else None,
+            "totaal": tot, "reeks": reeks}
+
+
 # ---------------------------------------------------------------- gezondheid van de Pi
 START_TIJD = time.time()
 METER = {"laatst_ok": None, "wifi": None, "fout": None, "fout_sinds": None}
@@ -1696,6 +1772,12 @@ class Handler(BaseHTTPRequestHandler):
             if duur > 5:
                 print(f"Let op: samenvatting duurde {duur:.1f} s", flush=True)
             self.json(antwoord)
+        elif url.path == "/api/periode":
+            try:
+                stap = int(q.get("stap", ["0"])[0])
+                self.json(periode_overzicht(q.get("soort", ["dag"])[0], stap))
+            except ValueError as e:
+                self.json({"fout": str(e)}, 400)
         elif url.path == "/api/live":
             self.json(live())
         elif url.path == "/api/versie":

@@ -68,7 +68,8 @@ if proces:
     else:
         paginas = ["/", "/energie", "/pi", "/stijl.css"]
         apis = ["/api/versie", "/api/live", "/api/samenvatting", "/api/maand", "/api/gezondheid",
-                "/api/voorspelling", "/api/weer", "/api/agenda"]
+                "/api/voorspelling", "/api/weer", "/api/agenda",
+                "/api/periode?soort=dag", "/api/periode?soort=week&stap=-1", "/api/periode?soort=maand", "/api/periode?soort=jaar"]
         for adres in paginas + apis:
             try:
                 with urllib.request.urlopen(basis + adres, timeout=30) as r:
