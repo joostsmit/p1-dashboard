@@ -58,8 +58,11 @@
     <div id="chart-uur-vs"></div>
   </div>
   <div class="card" id="card-leren" style="display:none">
-    <h3>Zelflerend: wordt de voorspelling beter?</h3>
-    <div class="sub">Afwijking per dag tussen voorspeld en echt (lager = beter) · lijn = gemiddelde van 7 dagen</div>
+    <h3 style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <span>Wat was voorspeld, en wat werd het?</span>
+      <span class="nav" id="leren-keuze"><button data-soort="stroom">Stroom</button><button data-soort="gas">Gas</button></span></h3>
+    <div class="sub" id="leren-sub">Per dag: staaf = echt verbruik · bolletje = wat de Pi had voorspeld</div>
+    <div class="tiles" id="tiles-leren" style="margin-top:10px"></div>
     <div class="legend" id="legend-leren"></div>
     <div id="chart-leren"></div>
     <div id="tekst-leren" class="sub" style="margin-top:8px;line-height:1.6"></div>
@@ -570,7 +573,7 @@ async function laadLive() {
 }
 
 // ---------------------------------------------------------------- voorspelling: weer + patronen, voorspeld en echt
-let VS = null, uurSoort = "gas";
+let VS = null, uurSoort = "gas", lerenSoort = "gas";
 const KLEUR = {stroom: "var(--stroom)", gas: "var(--gas)"};
 const EENHEID = {stroom: "kWh", gas: "m³"};
 const DEC = {stroom: 1, gas: 2};
@@ -785,43 +788,72 @@ function tekenLeren(v) {
   if (!l) return;
   $("card-leren").style.display = "";
   const soorten = v.soorten;
-  $("legend-leren").innerHTML = soorten.map(s => `<span><i class="dot" style="background:${KLEUR[s]}"></i>${s === "gas" ? "Gas" : "Stroom"}</span>`).join("")
-    + `<span><i class="rond" style="background:var(--text2)"></i>vooraf voorspeld</span><span><i class="rond" style="border:1.5px solid var(--text2);box-sizing:border-box"></i>achteraf berekend</span>`;
+
+  const heeftGas = soorten.includes("gas");
+  if (!heeftGas) lerenSoort = "stroom";
+  $("leren-keuze").style.display = heeftGas ? "" : "none";
+  document.querySelectorAll("#leren-keuze button").forEach(b => {
+    b.classList.toggle("primair", b.dataset.soort === lerenSoort);
+    b.onclick = () => { lerenSoort = b.dataset.soort; tekenLeren(VS); };
+  });
+  const s = lerenSoort, e = EENHEID[s], dec = DEC[s];
+  const lst = (l.geschiedenis[s] || []).slice(-42);  // de laatste 6 weken
+  $("legend-leren").innerHTML =
+    `<span><i class="dot" style="background:${KLEUR[s]}"></i>Echt verbruik</span>`
+    + `<span><i class="rond" style="background:var(--text)"></i>Voorspeld (de avond ervoor)</span>`
+    + `<span><i class="rond" style="border:1.5px solid var(--text);box-sizing:border-box"></i>Voorspeld (achteraf berekend)</span>`;
+
+  // samenvatting: hoe dicht zat hij erbij?
+  const gem = a => a.length ? a.reduce((t, x) => t + x, 0) / a.length : null;
+  const pct = a => gem(a.map(x => x.afwijking_pct));
+  const abs = a => gem(a.map(x => Math.abs(x.echt - x.voorspeld)));
+  const week = lst.slice(-7), dichtbij = lst.filter(x => x.afwijking_pct <= 10).length;
+  const eerst = lst.slice(0, Math.min(7, Math.floor(lst.length / 2))), laatst = lst.slice(-Math.min(7, Math.floor(lst.length / 2)));
+  const beter = eerst.length >= 3 ? pct(eerst) - pct(laatst) : null;
+  $("tiles-leren").innerHTML = lst.length ? [
+    tile("Gemiddeld ernaast", `${num(pct(lst), 0)}%`, `≈ ${num(abs(lst), dec)} ${e} per dag · ${lst.length} dagen`),
+    tile("Afgelopen 7 dagen", `${num(pct(week), 0)}%`, `≈ ${num(abs(week), dec)} ${e} per dag ernaast`),
+    tile("Dichtbij (binnen 10%)", `${dichtbij} van ${lst.length}`, "dagen"),
+    beter != null ? tile("Wordt hij beter?", beter >= 2 ? `<span class="good">Ja</span>` : beter <= -2 ? `<span class="bad">Nee</span>` : "Ongeveer gelijk",
+      `eerste week ${num(pct(eerst), 0)}% → laatste week ${num(pct(laatst), 0)}%`) : "",
+  ].join("") : "";
 
   const c = $("chart-leren");
-  const alle = soorten.flatMap(s => l.geschiedenis[s] || []);
-  if (alle.length < 2) { c.replaceChildren(); }
+  if (lst.length < 2) { c.replaceChildren(); }
   else {
-    const dagen = [...new Set(alle.map(x => x.dag))].sort();
-    const W = breedte(c, 1040), smal = W < 600, H = 200, L = 40, R = 10, T = 10, B = 24;
+    const W = breedte(c, 1040), smal = W < 600, H = smal ? 220 : 240, L = 40, R = 10, T = 12, B = 24;
     const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img"});
-    const max = as(Math.min(60, Math.max(10, ...alle.map(x => x.afwijking_pct)))), y = p => T + (H - T - B) * (1 - Math.min(p, max.max) / max.max);
-    const x = dag => L + (W - L - R) * (dagen.indexOf(dag) + .5) / dagen.length;
-    for (let i = 0; i <= max.n; i++) {
-      const p = max.stap * i;
-      el("line", {x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: "var(--grid)"}, svg);
-      el("text", {x: L - 6, y: y(p) + 4, "text-anchor": "end"}, svg).textContent = p + "%";
+    const a = as(Math.max(...lst.map(x => Math.max(x.echt, x.voorspeld))) * 1.05), y = v => T + (H - T - B) * (1 - v / a.max);
+    for (let i = 0; i <= a.n; i++) {
+      const v = a.stap * i;
+      el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--grid)"}, svg);
+      el("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}, svg).textContent = num(v, a.dec);
     }
-    const elke = Math.max(1, Math.ceil(dagen.length / (smal ? 5 : 10)));
-    dagen.forEach((d, i) => {
-      if (i % elke) return;
-      const dt = new Date(d);
-      el("text", {x: x(d), y: H - 8, "text-anchor": "middle"}, svg).textContent = `${dt.getDate()} ${MAANDEN[dt.getMonth()].slice(0, 3)}`;
-    });
-    soorten.forEach(s => {
-      const lst = l.geschiedenis[s] || [];
-      // gemiddelde van 7 dagen
-      const gem = lst.map((p, i) => { const w = lst.slice(Math.max(0, i - 6), i + 1); return [p.dag, w.reduce((a, q) => a + q.afwijking_pct, 0) / w.length]; });
-      if (gem.length > 1) el("path", {d: "M" + gem.map(([d, p]) => `${x(d)},${y(p)}`).join(" L"), fill: "none", stroke: KLEUR[s], "stroke-width": 2, "stroke-linejoin": "round"}, svg);
-      lst.forEach(p => {
-        const pt = el("circle", {cx: x(p.dag), cy: y(p.afwijking_pct), r: 3.2, fill: p.bron === "vooraf" ? KLEUR[s] : "var(--surface)", stroke: KLEUR[s], "stroke-width": 1.5, "fill-opacity": p.bron === "vooraf" ? .9 : 1}, svg);
-        pt.addEventListener("mousemove", ev => toonTip(ev, `<b>${new Date(p.dag).toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"})}</b> · ${s}<br>`
-          + `Echt: ${num(p.echt, DEC[s])} ${EENHEID[s]} · voorspeld: ${num(p.voorspeld, DEC[s])} ${EENHEID[s]}<br>Afwijking: <b>${num(p.afwijking_pct, 0)}%</b>`
-          + `<br><span style="opacity:.75">${p.bron === "vooraf" ? "voorspeld de avond ervoor" : "achteraf berekend"}</span>`));
-        pt.addEventListener("mouseleave", verbergTip);
+    const bw = (W - L - R) / lst.length, w = Math.min(26, Math.max(3, bw - 3));
+    const cx = i => L + (i + .5) * bw;
+    const elke = Math.max(1, Math.ceil(lst.length / (smal ? 6 : 12)));
+    // staaf = echt
+    lst.forEach((p, i) => staaf(svg, cx(i) - w / 2, w, y(p.echt), y(0), KLEUR[s], true, .85));
+    // verschil tussen voorspeld en echt als lijntje, en de voorspelling als bolletje
+    lst.forEach((p, i) => {
+      el("line", {x1: cx(i), x2: cx(i), y1: y(p.echt), y2: y(p.voorspeld), stroke: "var(--text)", "stroke-opacity": .5, "stroke-width": 1.5}, svg);
+      el("circle", {cx: cx(i), cy: y(p.voorspeld), r: Math.min(4, Math.max(2.5, w / 4)), fill: p.bron === "vooraf" ? "var(--text)" : "var(--surface)",
+                    stroke: "var(--text)", "stroke-width": 1.5}, svg);
+      if (i % elke === 0) {
+        const dt = new Date(p.dag);
+        el("text", {x: cx(i), y: H - 8, "text-anchor": "middle"}, svg).textContent = `${dt.getDate()} ${MAANDEN[dt.getMonth()].slice(0, 3)}`;
+      }
+      const hit = el("rect", {x: L + i * bw, y: T, width: bw, height: H - T - B, fill: "transparent"}, svg);
+      hit.addEventListener("mousemove", ev => {
+        const verschil = p.voorspeld - p.echt;
+        toonTip(ev, `<b>${new Date(p.dag).toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"})}</b><br>`
+          + `Echt: <b>${num(p.echt, dec)} ${e}</b><br>Voorspeld: ${num(p.voorspeld, dec)} ${e}<br>`
+          + `Verschil: ${verschil > 0 ? "+" : "−"}${num(Math.abs(verschil), dec)} ${e} (${num(p.afwijking_pct, 0)}% ${verschil > 0 ? "te hoog" : "te laag"})`
+          + `<br><span style="opacity:.75">${p.bron === "vooraf" ? "voorspeld de avond ervoor" : "achteraf berekend, zonder die dag te kennen"}</span>`);
       });
+      hit.addEventListener("mouseleave", verbergTip);
     });
-    el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--text2)", "stroke-opacity": .4}, svg);
+    el("line", {x1: L, x2: W - R, y1: y(0), y2: y(0), stroke: "var(--text2)", "stroke-opacity": .4}, svg);
     c.replaceChildren(svg);
   }
 
