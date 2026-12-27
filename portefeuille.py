@@ -103,6 +103,11 @@ def _maak_tabellen(db):
         db.execute("ALTER TABLE koersen ADD COLUMN aantal_datum TEXT")
         db.execute("UPDATE koersen SET aantal_datum = datum WHERE aantal IS NOT NULL")
     db.execute("CREATE TABLE IF NOT EXISTS overig (naam TEXT PRIMARY KEY, waarde TEXT)")
+    if "vorige" not in [r[1] for r in db.execute("PRAGMA table_info(koersen)")]:
+        # alleen bij automatische koersen: het tijdstip van de koers en de slotkoers van de handelsdag ervoor
+        db.execute("ALTER TABLE koersen ADD COLUMN moment TEXT")
+        db.execute("ALTER TABLE koersen ADD COLUMN vorige REAL")
+        db.execute("DELETE FROM overig WHERE naam = 'ophalen'")  # dan haalt koers_lus ze meteen op
 
 
 def _lees(db, naam, standaard=None):
@@ -316,7 +321,7 @@ def _lees_portefeuille(db, kop, rijen, dag):
             if "cash" in r[k_product].lower():
                 geld = (geld or 0) + waarde
             continue
-        db.execute("INSERT OR REPLACE INTO koersen VALUES (?,?,?,?,?,?)", (isin, waarde / aantal, dag, "csv", aantal, dag))
+        db.execute("INSERT OR REPLACE INTO koersen (isin, koers, datum, bron, aantal, aantal_datum) VALUES (?,?,?,?,?,?)", (isin, waarde / aantal, dag, "csv", aantal, dag))
         n += 1
     if not n and geld is None:
         raise ValueError("Er staan geen posities in dit bestand.")
@@ -334,7 +339,8 @@ def zet_koers(isin, koers, datum=None):
         if not db.execute("SELECT 1 FROM transacties WHERE isin = ?", (isin,)).fetchone():
             raise ValueError("Deze positie is niet bekend.")
         db.execute("""INSERT INTO koersen (isin, koers, datum, bron) VALUES (?,?,?,'handmatig')
-                      ON CONFLICT(isin) DO UPDATE SET koers = excluded.koers, datum = excluded.datum, bron = excluded.bron""",
+                      ON CONFLICT(isin) DO UPDATE SET koers = excluded.koers, datum = excluded.datum, bron = excluded.bron,
+                                                      moment = NULL, vorige = NULL""",
                    (isin, koers, dag.isoformat()))
 
 
@@ -352,26 +358,32 @@ def _yahoo(pad):
 
 
 def _yahoo_koers(code):
-    """(koers, valuta, dag) van één Yahoo-code."""
+    """(koers, valuta, moment, vorige slotkoers) van één Yahoo-code. De vorige slotkoers is None als Yahoo hem niet geeft."""
     try:
-        m = _yahoo(f"/v8/finance/chart/{quote(code, safe='')}?range=5d&interval=1d")["chart"]["result"][0]["meta"]
+        r = _yahoo(f"/v8/finance/chart/{quote(code, safe='')}?range=5d&interval=1d")["chart"]["result"][0]
+        m = r["meta"]
         koers, valuta = float(m["regularMarketPrice"]), m["currency"]
-        dag = date.fromtimestamp(m["regularMarketTime"]).isoformat()
+        moment = datetime.fromtimestamp(m["regularMarketTime"]).isoformat(timespec="minutes")
     except (KeyError, IndexError, TypeError, ValueError):
         raise ValueError(f"geen koers bij Yahoo voor {code}") from None
     if koers <= 0:
         raise ValueError(f"geen koers bij Yahoo voor {code}")
+    try:
+        slot = zip(r["timestamp"], r["indicators"]["quote"][0]["close"])
+        vorige = [k for t, k in slot if k and date.fromtimestamp(t).isoformat() < moment[:10]][-1]
+    except (KeyError, IndexError, TypeError):
+        vorige = None
     if valuta in ("GBp", "GBX"):  # Londen rekent in pence
-        koers, valuta = koers / 100, "GBP"
-    return koers, valuta, dag
+        koers, valuta, vorige = koers / 100, "GBP", vorige and vorige / 100
+    return koers, valuta, moment, vorige
 
 
 def _koers_in_euro(codes, wissel):
-    """Eerste code met een verse koers in euro; anders de nieuwste koers, zo nodig omgerekend. Geeft (code, koers, dag)."""
+    """Eerste code met een verse koers in euro; anders de nieuwste koers, zo nodig omgerekend. Geeft (code, koers, moment, vorige)."""
     gevonden, fout = [], None
     for code in codes:
         try:
-            koers, valuta, dag = _yahoo_koers(code)
+            koers, valuta, moment, vorige = _yahoo_koers(code)
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise  # te druk of storing: niet doorgaan met de volgende code
@@ -380,17 +392,18 @@ def _koers_in_euro(codes, wissel):
         except ValueError as e:
             fout = e
             continue
-        if valuta == "EUR" and dag >= (date.today() - timedelta(days=KOERS_OUD_DAGEN)).isoformat():
-            return code, koers, dag
-        gevonden.append((code, koers, valuta, dag))
+        if valuta == "EUR" and moment >= (date.today() - timedelta(days=KOERS_OUD_DAGEN)).isoformat():
+            return code, koers, moment, vorige
+        gevonden.append((code, koers, valuta, moment, vorige))
     if not gevonden:
         raise fout or ValueError("niet gevonden bij Yahoo")
-    code, koers, valuta, dag = max(gevonden, key=lambda g: g[3])
+    code, koers, valuta, moment, vorige = max(gevonden, key=lambda g: g[3])
     if valuta == "EUR":
-        return code, koers, dag
+        return code, koers, moment, vorige
     if valuta not in wissel:
         wissel[valuta] = _yahoo_koers(f"EUR{valuta}=X")[0]
-    return code, koers / wissel[valuta], dag
+    # beide met de wisselkoers van nu: het verschil is dan alleen de beurskoers
+    return code, koers / wissel[valuta], moment, vorige and vorige / wissel[valuta]
 
 
 def haal_koersen():
@@ -407,7 +420,7 @@ def haal_koersen():
                 try:
                     if not eigen and isin not in bekend:
                         raise ValueError
-                    code, koers, dag = _koers_in_euro([eigen or bekend[isin]], wissel)
+                    code, *koers = _koers_in_euro([eigen or bekend[isin]], wissel)
                 except ValueError:
                     if eigen:
                         raise
@@ -416,8 +429,8 @@ def haal_koersen():
                     gevonden = [q["symbol"] for q in r.get("quotes", []) if q.get("symbol")]
                     if not gevonden:
                         raise ValueError("niet gevonden bij Yahoo, vul zelf een Yahoo-code in") from None
-                    code, koers, dag = _koers_in_euro(gevonden, wissel)
-                nieuw[isin] = (koers, dag)
+                    code, *koers = _koers_in_euro(gevonden, wissel)
+                nieuw[isin] = koers
                 if not eigen:
                     codes[isin] = code
             except urllib.error.HTTPError as e:
@@ -427,12 +440,13 @@ def haal_koersen():
             except (ValueError, AttributeError, TypeError) as e:
                 fouten[isin] = str(e) if type(e) is ValueError else "Yahoo gaf een onverwacht antwoord"
         with _database() as db:
-            for isin, (koers, dag) in nieuw.items():
+            for isin, (koers, moment, vorige) in nieuw.items():
                 # nieuwer wint; een koers die je dezelfde dag zelf invulde blijft staan
-                db.execute("""INSERT INTO koersen (isin, koers, datum, bron) VALUES (?,?,?,'auto')
-                              ON CONFLICT(isin) DO UPDATE SET koers = excluded.koers, datum = excluded.datum, bron = 'auto'
+                db.execute("""INSERT INTO koersen (isin, koers, datum, bron, moment, vorige) VALUES (?,?,?,'auto',?,?)
+                              ON CONFLICT(isin) DO UPDATE SET koers = excluded.koers, datum = excluded.datum, bron = 'auto',
+                                                              moment = excluded.moment, vorige = excluded.vorige
                               WHERE excluded.datum > koersen.datum OR (excluded.datum = koersen.datum AND koersen.bron != 'handmatig')""",
-                           (isin, koers, dag))
+                           (isin, koers, moment[:10], moment, vorige))
             _bewaar(db, "yahoo_codes", {**{i: c for i, c in bekend.items() if i in fouten}, **codes})
             vorige = _lees(db, "ophalen", {})
             _bewaar(db, "ophalen", {"moment": datetime.now().isoformat(timespec="minutes"), "fouten": fouten,
@@ -562,7 +576,7 @@ def overzicht():
         inst = {**STANDAARD, **_lees(db, "instellingen", {})}
         uploads, geld = _lees(db, "uploads", {}), _lees(db, "geld")
         posities = _posities(db)
-        koersen = {r[0]: r[1:] for r in db.execute("SELECT isin, koers, datum, bron, aantal, aantal_datum FROM koersen")}
+        koersen = {r[0]: r[1:] for r in db.execute("SELECT isin, koers, datum, bron, aantal, aantal_datum, moment, vorige FROM koersen")}
         laatste = dict(db.execute("SELECT isin, substr(MAX(moment), 1, 10) FROM transacties GROUP BY isin"))
         ophalen, codes = _lees(db, "ophalen", {}), _lees(db, "yahoo_codes", {})
         saldo = db.execute("""SELECT saldo, moment FROM rekening WHERE saldo_valuta = 'EUR' AND saldo IS NOT NULL
@@ -579,9 +593,10 @@ def overzicht():
         k = koersen.get(p["isin"])
         # de nieuwste koers telt; zonder koers is de laatste aankoop het beste wat we weten
         if k and k[1] >= p["laatste_datum"]:
-            p["koers"], p["koers_datum"], p["koers_bron"] = k[0], k[1], k[2]
+            p["koers"], p["koers_datum"], p["koers_bron"], p["koers_moment"], p["vorige_koers"] = *k[:3], *k[5:]
         else:
             p["koers"], p["koers_datum"], p["koers_bron"] = p["laatste_koers"], p["laatste_datum"], "transactie"
+            p["koers_moment"] = p["vorige_koers"] = None
         if k and k[3] is not None and abs(k[3] - p["aantal"]) > 1e-4 and k[4] >= p["laatste_datum"]:
             let_op.append(f"{p['product']}: {p['aantal']:g} stuks volgens je transacties, maar {k[3]:g} volgens de "
                           "Portefeuille-export. Upload een nieuwe Transacties-export vanaf je eerste aankoop.")
@@ -661,9 +676,15 @@ def tegel():
     o = overzicht()
     if o["leeg"]:
         return {"leeg": True, "demo": o["demo"]}
-    return {**{k: o[k] for k in ("leeg", "demo", "peildatum", "rendement_pct", "jaarrendement")},
-            "oud": any(p["oud"] for p in o["posities"]),
-            "verdeling": [{"naam": g["naam"], "pct": g["pct"]} for g in o["verdeling"]]}
+    # koers = verandering van alle posities samen op de laatste handelsdag, tegenover de slotkoers van de dag ervoor
+    pos = o["posities"]
+    peildatum = max((p["koers_datum"] for p in pos), default=o["peildatum"])
+    mee = [p for p in pos if p["vorige_koers"] and p["koers_datum"] == peildatum]
+    vorige = sum(p["aantal"] * p["vorige_koers"] for p in mee)
+    return {**{k: o[k] for k in ("leeg", "demo", "rendement_pct", "jaarrendement")},
+            "koers_pct": (sum(p["waarde"] for p in mee) / vorige - 1) * 100 if vorige else None,
+            "koers_deels": 0 < len(mee) < len(pos),
+            "peildatum": peildatum, "peilmoment": max((p["koers_moment"] for p in mee), default=None)}
 
 
 # ---------------------------------------------------------------- demo
@@ -671,8 +692,11 @@ def _demo_yahoo(pad):
     """Nagebootste antwoorden, in dezelfde vorm als Yahoo."""
     if "search" in pad:
         return {"quotes": [{"symbol": "DEMO1.AS" if "XX0000000001" in pad else "DEMO2.DE"}]}
-    return {"chart": {"result": [{"meta": {"currency": "EUR", "regularMarketTime": int(time.time()),
-                                           "regularMarketPrice": 88.40 if "DEMO1" in pad else 46.10}}]}}
+    koers, vorige = (88.40, 87.65) if "DEMO1" in pad else (46.10, 46.15)
+    nu = int(time.time())
+    return {"chart": {"result": [{"meta": {"currency": "EUR", "regularMarketTime": nu, "regularMarketPrice": koers},
+                                  "timestamp": [nu - 86400, nu],
+                                  "indicators": {"quote": [{"close": [vorige, koers]}]}}]}}
 
 
 def _vul_demo():

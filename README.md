@@ -1,7 +1,7 @@
 # Thuis-dashboard (P1 energie + Raspberry Pi)
 
-Thuis-dashboard in app-stijl (donker thema). Bovenaan zie je je verbruik met grote getallen en grafieken voor stroom en gas; met de periodekiezer onderaan kies je Nu, Dag, Week, Maand of Jaar (pijltjes = vorige/volgende). Daaronder tegels voor het weer, de maandrekening, de agenda en de Pi. Klik op een tegel voor de details.
-Het energie-overzicht (`/energie`) is voor de HomeWizard P1 meter: verbruik van gisteren (per uur), de opbouw van je maandrekening
+Thuis-dashboard in app-stijl (donker thema). De homepage toont het weer, met daaronder tegels voor de maandrekening, de portefeuille en de Pi. Klik op een tegel voor de details.
+Het energie-overzicht (`/energie`) is voor de HomeWizard P1 meter: verbruik nu en per dag, week, maand of jaar, gisteren per uur, de opbouw van je maandrekening
 en eerdere maanden. Draait op bijvoorbeeld een Raspberry Pi, alleen standaard Python nodig.
 
 ![voorbeeld](voorbeeld.png)
@@ -43,7 +43,6 @@ Doe het voor stroom én gas, bij voorkeur per kwartier.
 | Instelling | Wat |
 |---|---|
 | `meter_ip` | IP-adres van de P1 meter |
-| `agenda_links` | Link(s) van je agenda: Apple/iCloud (webcal://) of Google (geheime iCal-link) voor de agendategel (kun je ook op de homepage plakken). Staat niet op GitHub |
 | `woonplaats` | Plaats voor de weertegel (kun je ook op de homepage invullen). Weer komt van Open-Meteo, gratis en zonder account |
 | `stroom_prijs_per_kwh` | Prijs per kWh inclusief energiebelasting en btw |
 | `gas_prijs_per_m3` | Prijs per m³ inclusief belasting en btw |
@@ -127,7 +126,7 @@ Kies bij Transacties en Rekeningoverzicht een periode vanaf je eerste storting. 
 Alles staat alleen op de Pi in `portefeuille.db`, niet op GitHub.
 
 De pagina zit achter een pincode, die je bij het eerste bezoek kiest. Na een half uur niets doen gaat hij weer op slot; 5 keer fout is 5 minuten wachten.
-De tegel op de homepage werkt zonder pincode en toont daarom alleen percentages. Pincode vergeten? Op de Pi:
+De tegel op de homepage werkt zonder pincode en toont daarom alleen percentages: de koers (verandering tegenover de vorige slotkoers), het totale rendement en het gemiddelde per jaar. Pincode vergeten? Op de Pi:
 ```
 cd p1-dashboard && python3 portefeuille.py --pincode-wissen
 ```

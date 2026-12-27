@@ -33,7 +33,6 @@ TRAAGHEID_UUR = 8       # het huis reageert vertraagd op de buitentemperatuur
 NORMAAL_TEMP = [3.9, 3.9, 5.9, 8.7, 12.2, 14.9, 17.2, 17.5, 15.1, 11.5, 7.6, 4.8]
 
 GROEPEN = [(0, 6), (6, 10), (10, 17), (17, 24)]  # nacht, ochtend, dag, avond
-GROEP_NAMEN = ["nacht", "ochtend", "dag", "avond"]
 N_KENMERKEN = 48 + 4 + 1 + 2 + 1
 
 
@@ -379,7 +378,7 @@ def bereken(uurverbruik, weer, nu, weer_bron=None, instellingen=None):
 
         # "Achteraf": elke dag van de laatste twee weken voorspellen met een model dat díe dag niet kende
         # (zo eerlijk mogelijk zonder de rekentijd van steeds opnieuw leren).
-        per_dag_sommen, per_dag_rijen = {}, {}
+        per_dag_rijen = {}
         for r in rijen:
             if r[0] >= bt_start:
                 d = date.fromtimestamp(r[0]).isoformat()
