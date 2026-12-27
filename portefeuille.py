@@ -672,7 +672,7 @@ def overzicht():
 
 
 def tegel():
-    """Voor de homepage, zonder pincode: alleen percentages, nooit bedragen of aantallen."""
+    """Voor de homepage, zonder pincode: alleen namen en percentages, nooit bedragen of aantallen."""
     o = overzicht()
     if o["leeg"]:
         return {"leeg": True, "demo": o["demo"]}
@@ -683,6 +683,9 @@ def tegel():
     vorige = sum(p["aantal"] * p["vorige_koers"] for p in mee)
     return {**{k: o[k] for k in ("leeg", "demo", "rendement_pct", "jaarrendement")},
             "koers_pct": (sum(p["waarde"] for p in mee) / vorige - 1) * 100 if vorige else None,
+            # per fonds, hoogste eerst; None = (nog) geen koers van deze handelsdag
+            "fondsen": sorted(({"naam": p["product"], "pct": (p["koers"] / p["vorige_koers"] - 1) * 100 if p in mee else None} for p in pos),
+                              key=lambda f: (f["pct"] is None, -(f["pct"] or 0))),
             "koers_deels": 0 < len(mee) < len(pos),
             "peildatum": peildatum, "peilmoment": max((p["koers_moment"] for p in mee), default=None)}
 

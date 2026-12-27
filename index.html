@@ -182,12 +182,14 @@ async function laadPortefeuille() {
   if (p.fout) throw new Error(p.fout);
   if (p.leeg) return {html: `<div class="tegel-sub" style="margin-top:12px">Nog geen gegevens. Klik hier om je Degiro-exports te uploaden.</div>`};
   const pct = v => v == null ? "–" : `${v >= 0 ? "+" : "−"}${num(Math.abs(v), 1)}%`;
+  const kleur = v => v == null ? "" : v >= 0 ? "good" : "bad";
   const peil = new Date(p.peilmoment || p.peildatum + "T12:00").toLocaleString("nl-NL",
     {day: "numeric", month: "long", year: "numeric", ...(p.peilmoment ? {hour: "2-digit", minute: "2-digit"} : {})});
   return {
     html: `<div class="tegel-sub" style="margin-top:10px" title="Verandering van je hele portefeuille ten opzichte van de vorige slotkoers">Koers${p.demo ? " (demo)" : ""}</div>
-      <div class="tegel-groot ${p.koers_pct == null ? "" : p.koers_pct >= 0 ? "good" : "bad"}" style="margin-top:0">${pct(p.koers_pct)}</div>
+      <div class="tegel-groot ${kleur(p.koers_pct)}" style="margin-top:0">${pct(p.koers_pct)}</div>
       <div class="tegel-sub">Peildatum ${peil}${p.koers_deels ? " · niet alle fondsen meegeteld" : ""}</div>
+      <div class="fondsen">${p.fondsen.map(f => `<span>${veilig(f.naam)}</span><b class="${kleur(f.pct)}">${pct(f.pct)}</b>`).join("")}</div>
       ${mini([["Totaal rendement", pct(p.rendement_pct)], ["Gemiddeld per jaar", pct(p.jaarrendement)]])}`,
   };
 }
