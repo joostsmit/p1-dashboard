@@ -241,17 +241,16 @@ async function laadPi() {
 
 // Bewust zonder bedragen: de homepage staat vaak open waar anderen meekijken
 async function laadPortefeuille() {
-  const p = await fetch("/api/portefeuille").then(x => x.json());
+  const p = await fetch("/api/portefeuille/tegel").then(x => x.json());
   if (p.fout) throw new Error(p.fout);
   if (p.leeg) return {html: `<div class="tegel-sub" style="margin-top:12px">Nog geen gegevens. Klik hier om je Degiro-exports te uploaden.</div>`};
   const pct = v => v == null ? "–" : `${v >= 0 ? "+" : "−"}${num(Math.abs(v), 1)}%`;
-  const oud = p.posities.some(x => x.oud);
   return {
     html: `<div class="tegel-sub" style="margin-top:10px">Totaal rendement${p.demo ? " (demo)" : ""}</div>
       <div class="tegel-groot ${p.rendement_pct == null ? "" : p.rendement_pct >= 0 ? "good" : "bad"}" style="margin-top:0">${pct(p.rendement_pct)}</div>
       <div class="tegel-sub">Gemiddeld per jaar <b>${pct(p.jaarrendement)}</b></div>
       ${mini(p.verdeling.slice(0, 3).map(g => [veilig(g.naam), num(g.pct, 0) + "%"]))}
-      <div class="tegel-sub" style="margin-top:10px">Peildatum ${new Date(p.peildatum).toLocaleDateString("nl-NL")}${oud ? ` · <span style="color:var(--warn)">koersen zijn oud</span>` : ""}</div>`,
+      <div class="tegel-sub" style="margin-top:10px">Peildatum ${new Date(p.peildatum).toLocaleDateString("nl-NL")}${p.oud ? ` · <span style="color:var(--warn)">koersen zijn oud</span>` : ""}</div>`,
   };
 }
 

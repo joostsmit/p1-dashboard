@@ -32,6 +32,7 @@ import time
 import traceback
 import urllib.request
 from datetime import date, datetime, timedelta
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -1757,15 +1758,42 @@ PAGINAS = {  # adres -> (bestand, soort)
 
 
 class Handler(BaseHTTPRequestHandler):
-    def stuur(self, code, type_, body):
+    def stuur(self, code, type_, body, koppen=()):
         self.send_response(code)
         self.send_header("Content-Type", type_)
         self.send_header("Cache-Control", "no-store")
+        for naam, waarde in koppen:
+            self.send_header(naam, waarde)
         self.end_headers()
         self.wfile.write(body)
 
-    def json(self, obj, code=200):
-        self.stuur(code, "application/json", json.dumps(obj).encode())
+    def json(self, obj, code=200, koppen=()):
+        self.stuur(code, "application/json", json.dumps(obj).encode(), koppen)
+
+    # ---- pincode van de portefeuille: de browser bewaart een sessiecode in een cookie
+    def sessiecode(self):
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", "")).get("portefeuille")
+        except CookieError:
+            return None
+        return c.value if c else None
+
+    def sessie(self, code):
+        """Antwoord met een nieuwe sessie (of code "" = uitgelogd). Andere sites en scripts kunnen niet bij de cookie."""
+        self.json({"ok": True}, koppen=[("Set-Cookie", f"portefeuille={code}; Path=/api/portefeuille; HttpOnly; SameSite=Strict"
+                                         + ("" if code else "; Max-Age=0"))])
+
+    def geblokkeerd(self, pad):
+        """Alles onder /api/portefeuille vraagt de pincode, behalve de tegel en het inloggen zelf."""
+        if not pad.startswith("/api/portefeuille") or pad in ("/api/portefeuille/tegel", "/api/portefeuille/inloggen",
+                                                              "/api/portefeuille/pincode", "/api/portefeuille/vergrendelen"):
+            return False
+        if portefeuille.ontgrendeld(self.sessiecode()):
+            return False
+        ingesteld = portefeuille.pincode_ingesteld()
+        self.json({"ok": False, "pincode": "nodig" if ingesteld else "kiezen", "demo": DEMO,
+                   "fout": "De pagina is vergrendeld. Vul je pincode in."}, 401)
+        return True
 
     def do_GET(self):
         try:
@@ -1786,6 +1814,8 @@ class Handler(BaseHTTPRequestHandler):
     def verwerk_get(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
+        if self.geblokkeerd(url.path):
+            return
         if url.path in PAGINAS:
             naam, type_ = PAGINAS[url.path]
             with open(os.path.join(MAP, naam), "rb") as f:
@@ -1819,6 +1849,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(gezondheid())
         elif url.path == "/api/portefeuille":
             self.json(portefeuille.overzicht())
+        elif url.path == "/api/portefeuille/tegel":
+            self.json(portefeuille.tegel())
         else:
             self.stuur(404, "text/plain", b"Niet gevonden")
 
@@ -1830,6 +1862,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         try:
+            if self.geblokkeerd(url.path):
+                return
             if url.path == "/api/factuur":
                 d = json.loads(body)
                 jaar, maand = lees_maand(d["maand"])
@@ -1858,6 +1892,14 @@ class Handler(BaseHTTPRequestHandler):
                 r = importeer_csv(body.decode("utf-8", errors="replace"))
                 print(f"CSV ingelezen: {r['aantal']} standen, {r['van']} t/m {r['tot']}, {r['soort']} ({time.time() - start:.1f} s)")
                 self.json({"ok": True, **r})
+            elif url.path == "/api/portefeuille/inloggen":
+                self.sessie(portefeuille.inloggen(json.loads(body).get("pincode")))
+            elif url.path == "/api/portefeuille/pincode":
+                d = json.loads(body)
+                self.sessie(portefeuille.zet_pincode(d.get("nieuw"), d.get("oud")))
+            elif url.path == "/api/portefeuille/vergrendelen":
+                portefeuille.vergrendel(self.sessiecode())
+                self.sessie("")
             elif url.path == "/api/portefeuille/csv":
                 # 'gewijzigd' = tijd van het bestand (ms): de dag waarop je de export maakte
                 ms = parse_qs(url.query).get("gewijzigd", [None])[0]
@@ -1882,6 +1924,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
+        if self.geblokkeerd(url.path):
+            return
         if url.path == "/api/meterstand" and "ts" in q:
             with db_lock:
                 db.execute("DELETE FROM standen WHERE ts = ? AND bron = 'handmatig'", (int(q["ts"][0]),))

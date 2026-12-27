@@ -120,7 +120,14 @@ Bijwerken doe je met CSV-exports van Degiro, onderaan de pagina (sleep ze er sam
 | Portefeuille | actuele koersen (kun je ook per positie met de hand invullen) |
 
 Kies bij Transacties en Rekeningoverzicht een periode vanaf je eerste storting. Dubbel uploaden kan geen kwaad: regels die er al zijn tellen niet nog eens mee.
-Alles staat alleen op de Pi in `portefeuille.db`, niet op GitHub. Het dashboard heeft geen login: wie op je netwerk zit, kan de pagina openen.
+Alles staat alleen op de Pi in `portefeuille.db`, niet op GitHub.
+
+De pagina zit achter een pincode, die je bij het eerste bezoek kiest. Na een half uur niets doen gaat hij weer op slot; 5 keer fout is 5 minuten wachten.
+De tegel op de homepage werkt zonder pincode en toont daarom alleen percentages. Pincode vergeten? Op de Pi:
+```
+cd p1-dashboard && python3 portefeuille.py --pincode-wissen
+```
+De pincode beschermt de pagina, niet het bestand: wie op de Pi zelf kan inloggen, kan `portefeuille.db` lezen.
 
 ## Een tegel toevoegen
 

@@ -3,17 +3,23 @@ Degiro-portefeuille: CSV-exports van Degiro inlezen, bewaren en doorrekenen.
 
 - Drie exports worden vanzelf herkend: Transacties, Rekeningoverzicht en Portefeuille.
 - Alles staat in een eigen database (portefeuille.db), los van de energiemetingen en nooit in git.
+- De pagina zit achter een pincode. Vergeten? Op de Pi: python3 portefeuille.py --pincode-wissen
 - Opnieuw uploaden mag altijd: regels die er al zijn, worden niet dubbel geteld.
 
 Alleen standaard Python nodig.
 """
 import csv
+import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import sqlite3
+import sys
 import threading
+import time
 from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -96,6 +102,83 @@ def _lees(db, naam, standaard=None):
 
 def _bewaar(db, naam, waarde):
     db.execute("INSERT OR REPLACE INTO overig VALUES (?,?)", (naam, json.dumps(waarde)))
+
+
+# ---------------------------------------------------------------- pincode
+SESSIE_DUUR = 30 * 60   # na een half uur niets doen moet de pincode opnieuw
+POGINGEN = 5            # zo vaak fout, dan even wachten
+WACHTTIJD = 5 * 60
+_sessies = {}           # code in de cookie -> geldig tot; na een herstart moet iedereen opnieuw inloggen
+_fout = {"aantal": 0, "wacht_tot": 0}
+_pin_slot = threading.Lock()
+
+
+def _hash(pin, zout):
+    return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(zout), 200_000).hex()
+
+
+def pincode_ingesteld():
+    with _database() as db:
+        return _lees(db, "pincode") is not None
+
+
+def _controleer_pin(pin):
+    """Geeft een fout bij een verkeerde pincode. Alleen aanroepen met _pin_slot vast, zodat pogingen niet tegelijk kunnen."""
+    rest = _fout["wacht_tot"] - time.monotonic()
+    if rest > 0:
+        raise ValueError(f"Te vaak fout. Probeer het over {int(rest // 60) + 1} minuten opnieuw.")
+    with _database() as db:
+        bewaard = _lees(db, "pincode")
+    if not bewaard or not hmac.compare_digest(_hash(str(pin), bewaard["zout"]), bewaard["hash"]):
+        _fout["aantal"] += 1
+        if _fout["aantal"] >= POGINGEN:
+            _fout.update(aantal=0, wacht_tot=time.monotonic() + WACHTTIJD)
+        raise ValueError("Verkeerde pincode.")
+    _fout["aantal"] = 0
+
+
+def _nieuwe_sessie():
+    code = secrets.token_urlsafe(32)
+    _sessies[code] = time.monotonic() + SESSIE_DUUR
+    return code
+
+
+def inloggen(pin):
+    with _pin_slot:
+        _controleer_pin(pin)
+        return _nieuwe_sessie()
+
+
+def zet_pincode(nieuw, oud=None):
+    """Stel de pincode in, of wijzig hem (dan is de oude nodig). Alle andere apparaten worden uitgelogd."""
+    nieuw = str(nieuw or "").strip()
+    if not re.fullmatch(r"[0-9]{4,12}", nieuw):
+        raise ValueError("Kies een pincode van 4 tot 12 cijfers.")
+    with _pin_slot:
+        if pincode_ingesteld():
+            _controleer_pin(oud or "")
+        zout = secrets.token_hex(16)
+        with _database() as db:
+            _bewaar(db, "pincode", {"zout": zout, "hash": _hash(nieuw, zout)})
+        _sessies.clear()
+        return _nieuwe_sessie()
+
+
+def ontgrendeld(code):
+    """Is deze sessie nog geldig? Elke aanroep verlengt hem."""
+    with _pin_slot:
+        nu = time.monotonic()
+        for oud in [c for c, tot in _sessies.items() if tot < nu]:
+            del _sessies[oud]
+        if code not in _sessies:
+            return False
+        _sessies[code] = nu + SESSIE_DUUR
+        return True
+
+
+def vergrendel(code):
+    with _pin_slot:
+        _sessies.pop(code, None)
 
 
 # ---------------------------------------------------------------- CSV lezen
@@ -282,11 +365,11 @@ def zet_instellingen(d):
 
 
 def wis():
-    """Wis alle ingelezen gegevens en koersen; de instellingen blijven staan."""
+    """Wis alle ingelezen gegevens en koersen; de instellingen en de pincode blijven staan."""
     with _database() as db:
         for tabel in ("transacties", "rekening", "koersen"):
             db.execute(f"DELETE FROM {tabel}")
-        db.execute("DELETE FROM overig WHERE naam != 'instellingen'")
+        db.execute("DELETE FROM overig WHERE naam NOT IN ('instellingen', 'pincode')")
 
 
 # ---------------------------------------------------------------- rekenen
@@ -434,6 +517,16 @@ def overzicht():
     }
 
 
+def tegel():
+    """Voor de homepage, zonder pincode: alleen percentages, nooit bedragen of aantallen."""
+    o = overzicht()
+    if o["leeg"]:
+        return {"leeg": True, "demo": o["demo"]}
+    return {**{k: o[k] for k in ("leeg", "demo", "peildatum", "rendement_pct", "jaarrendement")},
+            "oud": any(p["oud"] for p in o["posities"]),
+            "verdeling": [{"naam": g["naam"], "pct": g["pct"]} for g in o["verdeling"]]}
+
+
 # ---------------------------------------------------------------- demo
 def _vul_demo():
     """Verzonnen portefeuille, via dezelfde CSV-weg als een echte export."""
@@ -468,3 +561,13 @@ def _vul_demo():
     zet_instellingen({"categorieen": {"XX0000000001": "Aandelen", "XX0000000002": "Obligaties"},
                       "doelen": {"Aandelen": {"doel": 75}, "Obligaties": {"doel": 20}, "Vastgoed": {"doel": 5}},
                       "geboortejaar": vandaag.year - 40, "maandinleg": 200})
+    zet_pincode("1234")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--pincode-wissen"]:
+        sys.exit("Pincode vergeten? python3 portefeuille.py --pincode-wissen")
+    start(os.path.join(os.path.dirname(os.path.abspath(__file__)), "portefeuille.db"))
+    with _database() as _db:
+        _db.execute("DELETE FROM overig WHERE naam = 'pincode'")
+    print("Pincode gewist. Open de pagina Portefeuille en kies meteen een nieuwe.")

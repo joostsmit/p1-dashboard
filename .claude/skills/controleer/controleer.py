@@ -7,6 +7,7 @@ import py_compile
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 MAP = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -68,7 +69,7 @@ if proces:
     else:
         paginas = ["/", "/energie", "/pi", "/portefeuille", "/stijl.css"]
         apis = ["/api/versie", "/api/live", "/api/samenvatting", "/api/maand", "/api/gezondheid",
-                "/api/voorspelling", "/api/weer", "/api/agenda", "/api/portefeuille",
+                "/api/voorspelling", "/api/weer", "/api/agenda", "/api/portefeuille/tegel",
                 "/api/periode?soort=dag", "/api/periode?soort=week&stap=-1", "/api/periode?soort=maand", "/api/periode?soort=jaar"]
         for adres in paginas + apis:
             try:
@@ -79,6 +80,11 @@ if proces:
                 ok(adres)
             except Exception as e:  # noqa: BLE001
                 fout(f"{adres}: {e}")
+        try:
+            urllib.request.urlopen(basis + "/api/portefeuille", timeout=30)
+            fout("/api/portefeuille is te openen zonder pincode")
+        except urllib.error.HTTPError as e:
+            ok("/api/portefeuille vraagt de pincode") if e.code == 401 else fout(f"/api/portefeuille: {e}")
         proces.terminate()
         proces.wait(timeout=10)
 

@@ -43,8 +43,19 @@
       <h1>Portefeuille</h1>
       <div class="sub" id="peil">Laden...</div>
     </div>
+    <button id="vergrendel" style="display:none">Vergrendelen</button>
   </header>
+  <div class="card" id="slot" style="display:none;max-width:420px">
+    <h3 id="slot-titel"></h3><div class="sub" id="slot-uitleg"></div>
+    <form id="slot-vorm">
+      <label class="veld">Pincode<input id="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="current-password" required></label>
+      <label class="veld" id="pin2-veld">Nog een keer<input id="pin2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></label>
+      <button class="primair">Openen</button>
+    </form>
+    <div class="melding" id="melding-slot" role="status"></div>
+  </div>
   <div id="meldingen"></div>
+  <div id="open" style="display:none">
   <div id="inhoud"></div>
 
   <h2>Gegevens verversen</h2>
@@ -62,6 +73,15 @@
   <div class="card">
     <details id="inst-blok" style="margin:0"><summary style="font-size:15px;color:var(--text)">Doelen en instellingen</summary>
       <form id="inst" style="display:block"></form></details>
+  </div>
+  <div class="card">
+    <details style="margin:0"><summary style="font-size:15px;color:var(--text)">Pincode wijzigen</summary>
+      <form id="pin-vorm">
+        <label class="veld">Oude pincode<input id="pin-oud" type="password" inputmode="numeric" maxlength="12" autocomplete="current-password" required></label>
+        <label class="veld">Nieuwe pincode<input id="pin-nieuw" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" required></label>
+        <button>Wijzigen</button>
+      </form><div class="melding" id="melding-pin" role="status"></div></details>
+  </div>
   </div>
   <div class="sub" style="margin-top:20px">Geen beleggingsadvies. De prognose is een rekensom met een vast rendement, geen garantie.</div>
 </main>
@@ -250,10 +270,53 @@ $("inst").onsubmit = async ev => {
     scenarios: $("i-scen").value.split("/"), maandinleg: $("i-inleg").value}, $("melding-inst"))) { tekenInstellingen(); $("melding-inst").innerHTML = `<span class="good">Opgeslagen.</span>`; }
 };
 
+// ---------------------------------------------------------------- pincode
+function toonSlot(soort, demo) {
+  P = null;
+  $("open").style.display = $("vergrendel").style.display = "none";
+  $("inhoud").innerHTML = $("inst").innerHTML = $("meldingen").innerHTML = $("melding-csv").innerHTML = "";  // niets laten staan achter het slot
+  $("tip").style.display = "none";
+  const kiezen = soort === "kiezen";
+  $("peil").textContent = "Vergrendeld";
+  $("slot-titel").textContent = kiezen ? "Kies een pincode" : "Vul je pincode in";
+  $("slot-uitleg").textContent = kiezen ? "4 tot 12 cijfers. Je hebt hem nodig om deze pagina te openen." : demo ? "Demo: de pincode is 1234." : "";
+  $("pin2-veld").style.display = kiezen ? "" : "none";
+  $("slot-vorm").dataset.soort = soort;
+  if ($("slot").style.display === "none") { $("slot").style.display = ""; $("pin").value = $("pin2").value = ""; $("pin").focus(); }
+}
+async function pinVerstuur(adres, gegevens, melding) {
+  melding.textContent = "";
+  try {
+    const r = await (await fetch(adres, {method: "POST", body: JSON.stringify(gegevens)})).json();
+    if (!r.ok) throw new Error(r.fout);
+    return true;
+  } catch (e) { melding.innerHTML = `<span class="bad">${veilig(e.message)}</span>`; return false; }
+}
+$("slot-vorm").onsubmit = async ev => {
+  ev.preventDefault();
+  const kiezen = ev.target.dataset.soort === "kiezen", m = $("melding-slot");
+  if (kiezen && $("pin").value !== $("pin2").value) { m.innerHTML = `<span class="bad">De twee pincodes zijn niet gelijk.</span>`; return; }
+  const ok = kiezen ? await pinVerstuur("/api/portefeuille/pincode", {nieuw: $("pin").value}, m) : await pinVerstuur("/api/portefeuille/inloggen", {pincode: $("pin").value}, m);
+  $("pin").value = $("pin2").value = "";
+  if (ok) laad(); else $("pin").focus();
+};
+$("pin-vorm").onsubmit = async ev => {
+  ev.preventDefault();
+  if (await pinVerstuur("/api/portefeuille/pincode", {oud: $("pin-oud").value, nieuw: $("pin-nieuw").value}, $("melding-pin")))
+    $("melding-pin").innerHTML = `<span class="good">Pincode gewijzigd.</span>`;
+  $("pin-vorm").reset();
+};
+$("vergrendel").onclick = async () => { if (await pinVerstuur("/api/portefeuille/vergrendelen", {}, $("meldingen"))) laad(); };
+// na een half uur niets doen ook het scherm zelf leegmaken
+let laatstGebruikt = Date.now();
+["pointerdown", "keydown"].forEach(n => addEventListener(n, () => { laatstGebruikt = Date.now(); }));
+setInterval(() => { if (P && Date.now() - laatstGebruikt > 30 * 60 * 1000) $("vergrendel").click(); }, 30 * 1000);
+
 // ---------------------------------------------------------------- laden en versturen
 async function stuur(adres, gegevens, melding) {
   try {
     const r = await (await fetch(adres, {method: "POST", body: JSON.stringify(gegevens)})).json();
+    if (r.pincode) { toonSlot(r.pincode, r.demo); return false; }
     if (!r.ok) throw new Error(r.fout);
     await laad(false);
     return true;
@@ -262,7 +325,9 @@ async function stuur(adres, gegevens, melding) {
 async function laad(metInstellingen = true) {
   try {
     const p = await (await fetch("/api/portefeuille")).json();
+    if (p.pincode) { toonSlot(p.pincode, p.demo); return; }
     if (p.fout) throw new Error(p.fout);
+    $("slot").style.display = "none"; $("open").style.display = $("vergrendel").style.display = "";
     P = p; teken();
     if (metInstellingen) tekenInstellingen();
   } catch (e) { $("peil").textContent = ""; $("meldingen").innerHTML = `<div class="banner">Kan de portefeuille niet laden: ${veilig(e.message)}</div>`; }
@@ -287,7 +352,7 @@ const vak = $("vak");
 vak.addEventListener("drop", ev => upload([...ev.dataTransfer.files]));
 $("wis").onclick = async () => {
   if (!confirm("Alle ingelezen Degiro-gegevens en koersen van de Pi wissen? Je doelen blijven staan.")) return;
-  const r = await (await fetch("/api/portefeuille", {method: "DELETE"})).json().catch(() => ({}));
+  const r = await fetch("/api/portefeuille", {method: "DELETE"}).then(x => x.json()).catch(() => ({}));
   $("melding-csv").innerHTML = r.ok ? `<span class="good">Gewist.</span>` : `<span class="bad">Wissen is niet gelukt.</span>`;
   laad();
 };
