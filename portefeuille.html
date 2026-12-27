@@ -150,12 +150,13 @@ function strategieHtml(p) {
 }
 
 function positieHtml(x) {
-  const bron = {csv: "uit je export", handmatig: "zelf ingevuld", transactie: "van je laatste transactie"}[x.koers_bron];
+  const bron = {auto: `van Yahoo Finance${x.code ? ` (${x.code})` : ""}`, csv: "uit je export", handmatig: "zelf ingevuld", transactie: "van je laatste transactie"}[x.koers_bron];
   return `<div class="card positie"><div class="positie-kop"><h3>${veilig(x.product)}</h3><b class="${x.winst >= 0 ? "good" : "bad"}">${plus(x.winst_pct, v => pct(v))}</b></div>
     <div class="sub">${num(x.aantal, Number.isInteger(x.aantal) ? 0 : 3)} stuks · ${veilig(x.isin)}</div>
     ${`<div class="mini"><div>Waarde<b>${eur(x.waarde)}</b></div><div>Winst<b class="${x.winst >= 0 ? "good" : "bad"}">${plus(x.winst, v => eur(v))}</b></div><div>Gem. aankoop<b>${eur(x.gem_aankoop, 2)}</b></div></div>`}
     <form class="koers-vorm" data-isin="${veilig(x.isin)}"><label class="sub">Koers € <input inputmode="decimal" value="${num(x.koers, 2)}" aria-label="Koers van ${veilig(x.product)}"></label><button>Opslaan</button></form>
-    <div class="sub" style="margin-top:6px${x.oud || x.koers_bron === "transactie" ? ";color:var(--warn)" : ""}">Koers ${bron}, ${datum(x.koers_datum)}</div></div>`;
+    <div class="sub" style="margin-top:6px${x.oud || x.koers_bron === "transactie" ? ";color:var(--warn)" : ""}">Koers ${veilig(bron)}, ${datum(x.koers_datum)}</div>
+    ${x.ophaalfout ? `<div class="sub" style="color:var(--warn)">Ophalen lukt niet: ${veilig(x.ophaalfout)}</div>` : ""}</div>`;
 }
 
 function prognoseGrafiek(box, g) {
@@ -190,7 +191,7 @@ const tegel = (l, w, extra = "", klas = "") => `<div class="tile"><div class="la
 
 function teken() {
   const p = P;
-  $("uploads").innerHTML = [["Transacties", "aantallen en aankoopprijs"], ["Rekeningoverzicht", "stortingen en vrij saldo"], ["Portefeuille", "actuele koersen"]].map(([n, w]) => {
+  $("uploads").innerHTML = [["Transacties", "aantallen en aankoopprijs"], ["Rekeningoverzicht", "stortingen en vrij saldo"], ["Portefeuille", "koersen, niet nodig als ze automatisch komen"]].map(([n, w]) => {
     const u = p.uploads[n];
     return `<tr><td><b>${n}</b><br><span class="sub">${w}</span></td><td>${u ? `${datum(u.moment)}<br><span class="sub">gegevens t/m ${datum(u.tot)}</span>` : `<span class="sub">nog niet geüpload</span>`}</td></tr>`;
   }).join("");
@@ -204,7 +205,7 @@ function teken() {
   }
   const oud = p.posities.filter(x => x.oud || x.koers_bron === "transactie");
   $("peil").textContent = `Peildatum ${datum(p.peildatum)}${p.demo ? " · demo" : ""}`;
-  $("meldingen").innerHTML = [...p.let_op, ...(oud.length ? [`De koers van ${oud.length === p.posities.length ? "al je posities" : oud.map(x => x.product).join(" en ")} is oud. Upload een nieuwe Portefeuille-export of vul de koers zelf in bij de positie.`] : [])]
+  $("meldingen").innerHTML = [...p.let_op, ...(oud.length ? [`De koers van ${oud.length === p.posities.length ? "al je posities" : oud.map(x => x.product).join(" en ")} is oud. Klik bij Posities op "Koersen nu ophalen", of vul de koers zelf in.`] : [])]
     .map(t => `<div class="banner">${veilig(t)}</div>`).join("");
   const g = p.prognose, laatste = g.start + g.jaren;
   $("inhoud").innerHTML = `
@@ -220,12 +221,13 @@ function teken() {
       <div class="sub">Bij ${pct(p.instellingen.rendement)} rendement per jaar${g.leeftijd ? "" : ". Vul je geboortejaar in om je leeftijd te zien"}</div>
       <div id="prognose" style="margin-top:12px;touch-action:pan-y"></div>
       <div class="tiles" style="margin-top:12px">${g.lijnen.map((l, k) => `<div class="tile" style="background:var(--surface2)"><div class="label"><i class="dot" style="background:${LIJNEN[k]}"></i>${l.inleg ? eur(l.inleg) + " per maand" : "Geen inleg"}</div><div class="val" style="font-size:20px">${eur(l.waarden.at(-1))}</div></div>`).join("")}</div></div>
-    <h2>Posities</h2><div class="grid2">${p.posities.map(positieHtml).join("")}</div>`;
+    <h2>Posities <button type="button" id="ophalen">Koersen nu ophalen</button><span class="sub" id="melding-koers" role="status" style="font-weight:400">${p.ophalen.gelukt ? "laatst opgehaald " + new Date(p.ophalen.gelukt).toLocaleString("nl-NL", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : ""}</span></h2><div class="grid2">${p.posities.map(positieHtml).join("")}</div>`;
   prognoseGrafiek($("prognose"), g);
   document.querySelectorAll(".koers-vorm").forEach(f => f.onsubmit = async ev => {
     ev.preventDefault();
     await stuur("/api/portefeuille/koers", {isin: f.dataset.isin, koers: f.querySelector("input").value}, f.nextElementSibling);
   });
+  $("ophalen").onclick = haalKoersen;
   if ($("naar-inst")) $("naar-inst").onclick = () => { $("inst-blok").open = true; $("inst-blok").scrollIntoView({behavior: "smooth"}); };
 }
 
@@ -242,7 +244,10 @@ function tekenInstellingen() {
     <table style="width:auto">${p.posities.map(x => `<tr><td style="white-space:normal">${veilig(x.product)}</td><td><input class="cat" data-isin="${veilig(x.isin)}" value="${veilig(x.categorie)}" aria-label="Categorie van ${veilig(x.product)}"></td></tr>`).join("")}</table>
     <h4>2. Doel per categorie</h4><div class="sub">Samen maximaal 100%. Een categorie die je nog niet hebt, mag er ook bij. Vink "maximum" aan als je er niet méér van wilt.</div>
     <table style="width:auto" id="doelen">${namen.map(n => doelRij(n, i.doelen[n])).join("")}</table><button type="button" id="erbij">+ Categorie</button>
-    <h4>3. Prognose</h4><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
+    <h4>3. Koersen</h4><label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="i-auto"${i.auto_koersen ? " checked" : ""}> Automatisch ophalen bij Yahoo Finance (elk uur op werkdagen)</label>
+    <div class="sub">Wordt een fonds niet gevonden? Zoek het op finance.yahoo.com en vul hier de code in, bijvoorbeeld ABCD.AS (Amsterdam) of ABCD.DE (Xetra).</div>
+    <table style="width:auto">${p.posities.map(x => `<tr><td style="white-space:normal">${veilig(x.product)}</td><td><input class="code" data-isin="${veilig(x.isin)}" value="${veilig(i.codes[x.isin] || "")}" placeholder="${veilig(x.code || "automatisch")}" aria-label="Yahoo-code van ${veilig(x.product)}"></td></tr>`).join("")}</table>
+    <h4>4. Prognose</h4><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
       <label class="veld">Geboortejaar<input class="kort" id="i-jaar" inputmode="numeric" value="${i.geboortejaar ?? ""}"></label>
       <label class="veld">Tot leeftijd<input class="kort" id="i-tot" inputmode="numeric" value="${i.doelleeftijd}"></label>
       <label class="veld">Rendement per jaar (%)<input id="i-rend" inputmode="decimal" value="${String(i.rendement).replace(".", ",")}"></label>
@@ -263,11 +268,16 @@ function tekenInstellingen() {
 }
 $("inst").onsubmit = async ev => {
   ev.preventDefault();
-  const doelen = {}, categorieen = {};
+  const doelen = {}, categorieen = {}, codes = {}, vorige = JSON.stringify([P.instellingen.codes, P.instellingen.auto_koersen]);
+  document.querySelectorAll("#inst .code").forEach(c => { if (c.value.trim()) codes[c.dataset.isin] = c.value; });
   document.querySelectorAll("#inst .doel").forEach(r => { doelen[r.querySelector(".naam").value] = {doel: r.querySelector(".pct").value, max: r.querySelector(".max").checked}; });
   document.querySelectorAll("#inst .cat").forEach(c => { categorieen[c.dataset.isin] = c.value; });
-  if (await stuur("/api/portefeuille/instellingen", {doelen, categorieen, geboortejaar: $("i-jaar").value, doelleeftijd: $("i-tot").value, rendement: $("i-rend").value,
-    scenarios: $("i-scen").value.split("/"), maandinleg: $("i-inleg").value}, $("melding-inst"))) { tekenInstellingen(); $("melding-inst").innerHTML = `<span class="good">Opgeslagen.</span>`; }
+  if (await stuur("/api/portefeuille/instellingen", {doelen, categorieen, codes, auto_koersen: $("i-auto").checked, geboortejaar: $("i-jaar").value, doelleeftijd: $("i-tot").value, rendement: $("i-rend").value,
+    scenarios: $("i-scen").value.split("/"), maandinleg: $("i-inleg").value}, $("melding-inst"))) {
+    // andere code of net aangezet: meteen proberen
+    if (P.instellingen.auto_koersen && JSON.stringify([P.instellingen.codes, P.instellingen.auto_koersen]) !== vorige) await haalKoersen();
+    if (!P) return;
+    tekenInstellingen(); $("melding-inst").innerHTML = `<span class="good">Opgeslagen.</span>`; }
 };
 
 // ---------------------------------------------------------------- pincode
@@ -332,6 +342,19 @@ async function laad(metInstellingen = true) {
     if (metInstellingen) tekenInstellingen();
   } catch (e) { $("peil").textContent = ""; $("meldingen").innerHTML = `<div class="banner">Kan de portefeuille niet laden: ${veilig(e.message)}</div>`; }
 }
+async function haalKoersen() {
+  $("ophalen").disabled = true; $("melding-koers").textContent = "bezig...";
+  let tekst;
+  try {
+    const r = await (await fetch("/api/portefeuille/ophalen", {method: "POST"})).json();
+    if (r.pincode) { toonSlot(r.pincode, r.demo); return; }
+    if (!r.ok) throw new Error(r.fout);
+    const mis = Object.keys(r.fouten).length;
+    tekst = `<span class="${mis ? "bad" : "good"}">${r.aantal} opgehaald${mis ? `, ${mis} niet gelukt` : ""}</span>`;
+  } catch (e) { tekst = `<span class="bad">${veilig(e.message)}</span>`; }
+  await laad(false);
+  if (P && $("melding-koers")) $("melding-koers").innerHTML = tekst;
+}
 async function upload(bestanden) {
   const regels = [], m = $("melding-csv");
   for (const b of bestanden) {
@@ -344,6 +367,8 @@ async function upload(bestanden) {
   }
   m.innerHTML = regels.join("<br>");
   await laad();
+  // een nieuwe aankoop heeft meteen een koers nodig
+  if (P && !P.leeg && P.posities.length && P.instellingen.auto_koersen) { await haalKoersen(); if (P) tekenInstellingen(); }
 }
 $("bestanden").onchange = async ev => { await upload([...ev.target.files]); ev.target.value = ""; };
 const vak = $("vak");

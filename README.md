@@ -117,7 +117,11 @@ Bijwerken doe je met CSV-exports van Degiro, onderaan de pagina (sleep ze er sam
 |---|---|
 | Transacties | aantallen en aankoopprijs |
 | Rekeningoverzicht | stortingen en vrij saldo |
-| Portefeuille | actuele koersen (kun je ook per positie met de hand invullen) |
+| Portefeuille | koersen, alleen nodig als het automatisch ophalen niet lukt |
+
+**Koersen** komen automatisch van Yahoo Finance: gratis, zonder account, elk uur op werkdagen. Alleen de codes van je fondsen gaan daarheen, geen aantallen of bedragen.
+Het is geen officiële dienst, dus het kan een keer stoppen; dan blijft de laatste koers staan (met datum) en kun je hem zelf invullen of de Portefeuille-export uploaden.
+Wordt een fonds niet gevonden, vul dan bij **Doelen en instellingen** de Yahoo-code in.
 
 Kies bij Transacties en Rekeningoverzicht een periode vanaf je eerste storting. Dubbel uploaden kan geen kwaad: regels die er al zijn tellen niet nog eens mee.
 Alles staat alleen op de Pi in `portefeuille.db`, niet op GitHub.

@@ -1906,6 +1906,8 @@ class Handler(BaseHTTPRequestHandler):
                 r = portefeuille.importeer(body, min(date.fromtimestamp(int(ms) / 1000), date.today()) if ms else None)
                 print(f"Degiro-export ingelezen: {r['soort']}, {r['nieuw']} nieuwe regels", flush=True)
                 self.json({"ok": True, **r})
+            elif url.path == "/api/portefeuille/ophalen":
+                self.json({"ok": True, **portefeuille.haal_koersen()})
             elif url.path == "/api/portefeuille/koers":
                 d = json.loads(body)
                 portefeuille.zet_koers(d["isin"], d["koers"], d.get("datum"))
@@ -1966,6 +1968,7 @@ if __name__ == "__main__":
         threading.Thread(target=verzamel_lus, daemon=True).start()
         threading.Thread(target=backup_lus, daemon=True).start()
     laad_pi_historie()
+    threading.Thread(target=portefeuille.koers_lus, daemon=True).start()
     threading.Thread(target=gezondheid_lus, daemon=True).start()
     threading.Thread(target=updates_lus, daemon=True).start()
     threading.Thread(target=voorspel_lus, daemon=True).start()
