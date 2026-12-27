@@ -52,7 +52,7 @@ function sparkline(waarden, kleur, soort = "staaf") {
 // Een nieuwe tegel toevoegen = een regel in deze lijst + een functie die de inhoud maakt.
 const TEGELS = [
   {id: "weer", titel: "Weer", laad: laadWeer, elke: 30 * 60, breed: true},
-  {id: "energie", link: "/energie", titel: "Maandrekening", meer: "Voorspelling en details", laad: laadEnergie, elke: 60},
+  {id: "energie", link: "/energie", titel: "Energie deze maand", meer: "Voorspelling en details", laad: laadEnergie, elke: 60},
   {id: "portefeuille", link: "/portefeuille", titel: "Portefeuille", meer: "Details", laad: laadPortefeuille, elke: 10 * 60},
   {id: "pi", link: "/pi", titel: "Raspberry Pi", meer: "Details", laad: laadPi, elke: 60},
 ];
