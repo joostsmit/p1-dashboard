@@ -16,7 +16,7 @@ Draait als systemd-dienst op een Raspberry Pi 4 (2 GB).
 - `voorspelling.py`: voorspelling van stroom en gas (regressie, alleen standaard Python).
 - `portefeuille.py`: Degiro-exports (CSV) inlezen en doorrekenen, eigen database `portefeuille.db`.
   De repo is openbaar: nooit echte posities, bedragen of doelen in code, demo of commits.
-- `index.html` (homepage met tegels, lijst `TEGELS`), `energie.html`, `pi.html`, `portefeuille.html`, gedeelde stijl in `stijl.css`.
+- `index.html` (homepage met tegels, lijst `TEGELS`), `energie.html`, `pi.html`, `portefeuille.html`, `inzichten.html` (wat de voorspelling geleerd heeft), gedeelde stijl in `stijl.css`.
 - `installeer_pi.sh`: installeert de dienst op de Pi.
 
 ## Testen

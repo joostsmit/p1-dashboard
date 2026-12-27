@@ -1532,7 +1532,7 @@ def voorspelling_antwoord():
     if v is None:
         return {"bezig": True, "fout": VOORSPELLING["fout"]}
     import copy
-    v = voorspelling.voeg_bewaarde_toe(db, db_lock, copy.deepcopy(v))
+    v = voorspelling.voeg_bewaarde_toe(db, db_lock, copy.deepcopy({k: x for k, x in v.items() if k != "_model"}))
     nu = time.time()
     v["uren"] = [u for u in v["uren"] if nu - 8 * 86400 <= u["ts"] < nu + 8 * 86400]  # per uur: een week terug en vooruit
     with db_lock:
@@ -1542,6 +1542,18 @@ def voorspelling_antwoord():
                   "trainingen": len(log), "gewisseld": sum(1 for x in log if x.get("gewisseld"))}
     return {**v, "berekend": datetime.fromtimestamp(VOORSPELLING["moment"]).isoformat(), "rekentijd_s": VOORSPELLING["duur"],
             "plaats": None if DEMO else (CFG.get("woonplaats") or None)}
+
+
+def inzichten_antwoord():
+    v = VOORSPELLING["waarde"]
+    if v is None:
+        return {"bezig": True, "fout": VOORSPELLING["fout"]}
+    if v.get("te_weinig"):
+        return {"te_weinig": True, "uitleg": v.get("uitleg")}
+    laad_perioden()
+    t = tarief(date.today())
+    return {**voorspelling.inzichten(v, t["stroom"], t["gas"]), "demo": DEMO,
+            "berekend": datetime.fromtimestamp(VOORSPELLING["moment"]).isoformat()}
 
 
 def verrijk_maand(m):
@@ -1567,6 +1579,7 @@ PAGINAS = {  # adres -> (bestand, soort)
     "/": ("index.html", HTML), "/index.html": ("index.html", HTML),  # homepage met tegels
     "/energie": ("energie.html", HTML),                               # volledig energie-overzicht
     "/pi": ("pi.html", HTML),                                         # gezondheid van de Pi
+    "/inzichten": ("inzichten.html", HTML),                           # wat de voorspelling geleerd heeft
     "/portefeuille": ("portefeuille.html", HTML),                     # beleggingen bij Degiro
     "/stijl.css": ("stijl.css", "text/css; charset=utf-8"),
 }
@@ -1639,6 +1652,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(weer())
         elif url.path == "/api/voorspelling":
             self.json(voorspelling_antwoord())
+        elif url.path == "/api/inzichten":
+            self.json(inzichten_antwoord())
         elif url.path == "/api/maand":
             self.json(deze_maand())
         elif url.path == "/api/samenvatting":

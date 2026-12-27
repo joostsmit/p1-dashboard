@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wat de Pi geleerd heeft · Thuis</title>
+<link rel="stylesheet" href="/stijl.css">
+<style>
+  .inzicht-punten { margin: 8px 0 0; padding-left: 18px; line-height: 1.6; }
+  .inzicht-punten li { margin-bottom: 4px; }
+  .inzicht-tabel { max-width: 420px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <a class="terug" href="/energie">‹ Energie</a>
+      <h1>Wat de Pi geleerd heeft</h1>
+      <div class="sub" id="sub">Over jullie huis en gewoontes, uit je eigen metingen en het weer</div>
+    </div>
+  </header>
+  <div id="melding"></div>
+  <div class="tiles" id="kop" style="margin-top:16px"></div>
+  <div id="secties"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const veilig = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function laad() {
+  let r;
+  try { r = await (await fetch("/api/inzichten")).json(); }
+  catch (e) { $("melding").innerHTML = `<div class="banner">Geen antwoord van de Pi (${veilig(e.message)}).</div>`; return; }
+  if (r.bezig) {
+    $("melding").innerHTML = `<div class="banner">${r.fout ? "Het lukte niet: " + veilig(r.fout) : "De Pi is nog aan het rekenen…"}</div>`;
+    if (!r.fout) setTimeout(laad, 5000);
+    return;
+  }
+  if (r.te_weinig) { $("melding").innerHTML = `<div class="banner">${veilig(r.uitleg)}</div>`; return; }
+  $("melding").innerHTML = r.demo ? `<div class="banner">Demo-modus: dit zijn verzonnen gegevens.</div>` : "";
+  $("sub").textContent = "Over jullie huis en gewoontes, uit je eigen metingen en het weer · bijgewerkt "
+    + new Date(r.berekend).toLocaleString("nl-NL", {dateStyle: "medium", timeStyle: "short"});
+  // de tekst komt van ons eigen model (met <b> voor nadruk), niet van buiten
+  $("kop").innerHTML = r.kop.map(k => `<div class="tile"><div class="val">${k.waarde}</div><div class="extra">${k.tekst}</div></div>`).join("");
+  $("secties").innerHTML = r.secties.map(s => `<div class="card"><h3>${s.titel}</h3>
+      <ul class="inzicht-punten">${s.punten.map(p => `<li>${p}</li>`).join("")}</ul>
+      ${s.tabel ? `<table class="inzicht-tabel"><tr>${s.tabel.kop.map(k => `<th>${k}</th>`).join("")}</tr>`
+        + s.tabel.rijen.map(rij => `<tr>${rij.map(c => `<td>${c}</td>`).join("")}</tr>`).join("") + "</table>" : ""}
+    </div>`).join("");
+}
+laad();
+</script>
+</body>
+</html>

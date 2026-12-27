@@ -67,9 +67,9 @@ if proces:
     if proces.poll() is not None:
         fout("demo start niet:\n" + proces.stdout.read()[-2000:])
     else:
-        paginas = ["/", "/energie", "/pi", "/portefeuille", "/stijl.css"]
+        paginas = ["/", "/energie", "/pi", "/portefeuille", "/inzichten", "/stijl.css"]
         apis = ["/api/versie", "/api/live", "/api/samenvatting", "/api/maand", "/api/gezondheid",
-                "/api/voorspelling", "/api/weer", "/api/portefeuille/tegel",
+                "/api/voorspelling", "/api/inzichten", "/api/weer", "/api/portefeuille/tegel",
                 "/api/periode?soort=dag", "/api/periode?soort=week&stap=-1", "/api/periode?soort=maand", "/api/periode?soort=jaar"]
         for adres in paginas + apis:
             try:

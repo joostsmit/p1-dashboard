@@ -35,6 +35,7 @@ TRAAGHEID_UUR = 8       # het huis reageert vertraagd op de buitentemperatuur
 NORMAAL_TEMP = [3.9, 3.9, 5.9, 8.7, 12.2, 14.9, 17.2, 17.5, 15.1, 11.5, 7.6, 4.8]
 
 GROEPEN = [(0, 6), (6, 10), (10, 17), (17, 24)]  # nacht, ochtend, dag, avond
+GROEP_NAMEN = ["nacht", "ochtend", "middag", "avond"]
 DAGTYPE = 56      # 7 weekdagen x 4 dagdelen: het eigen ritme per dag (bijv. zondag sporten en douchen)
 VAKANTIE = 84     # schoolvakantie x 4 dagdelen
 N_KENMERKEN = 88
@@ -89,6 +90,9 @@ _VAKANTIES = [(date.fromisoformat(a), date.fromisoformat(b)) for a, b in SCHOOLV
 
 def schoolvakantie(d):
     return any(a <= d <= b for a, b in _VAKANTIES)
+
+
+WEEKDAG = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"]
 
 
 def dagtype(d):
@@ -568,7 +572,11 @@ def bereken(uurverbruik, weer, nu, weer_bron=None, instellingen=None):
 
     return {"te_weinig": False, "weer": weer_aan, "weer_bron": uitkomst["weer_bron"], "normaal_weer_uren": aangevuld,
             "gemaakt": int(nu), "soorten": soorten, "uren": uur_rijen, "dagen": dagen, "inzicht": inzicht,
-            "uren_gemeten": len(gemeten), "instellingen": inst}
+            "uren_gemeten": len(gemeten), "instellingen": inst,
+            "eerste_meting": min(gemeten) if gemeten else None,
+            # wat het model geleerd heeft (voor de pagina met inzichten; niet nodig voor de grafieken)
+            "_model": {"grens": grens, "grens_zeker": grens_zeker, "weer": weer_aan,
+                       **{s: {"c": uitkomst["soorten"][s]["c"], "per_graad": uitkomst["soorten"][s]["per_graad"]} for s in soorten}}}
 
 
 # ---------------------------------------------------------------- de maand: verwachting met band
@@ -850,3 +858,139 @@ def geschiedenis(db, lock, v):
             x["afwijking_pct"] = round(100 * abs(x["echt"] - x["voorspeld"]) / max(x["echt"], 1e-6), 1)
         res[s] = lst
     return res
+
+
+# ---------------------------------------------------------------- inzichten: wat heeft het model geleerd, in gewone taal
+def _getal(x, dec=1):
+    t = f"{x:,.{dec}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+    return t
+
+
+def _eur(x):
+    return "€ " + _getal(x, 2)
+
+
+def inzichten(v, prijs_stroom, prijs_gas):
+    """Zet wat het model geleerd heeft om in zinnen en kleine tabellen, zodat je kunt nagaan hoe hij voorspelt."""
+    m = v.get("_model")
+    if not m:
+        return None
+    ins, inst = v["inzicht"], v.get("instellingen") or {}
+    heeft_gas = "gas" in m
+    uit = {"kop": [], "secties": []}
+
+    def dagritme(c, d):
+        """verbruik per uur op een gewone dag van type d (0 = maandag), zonder weer en zonder vakantie"""
+        return [max(0.0, c[u + (24 if d >= 5 else 0)] + c[DAGTYPE + d * 4 + groep(u)]) for u in range(24)]
+
+    def weekritme(c):
+        return [sum(dagritme(c, d)) for d in range(7)]
+
+    def uren_tekst(lijst):
+        return ", ".join(f"{u}:00" for u in sorted(lijst))
+
+    # ---- verwarmen
+    if heeft_gas and m["weer"]:
+        c, pg = m["gas"]["c"], m["gas"]["per_graad"]
+        grens = m["grens"]
+        punten = []
+        if m["grens_zeker"]:
+            punten.append(f"De verwarming slaat aan als het buiten kouder is dan ongeveer <b>{_getal(grens, 1)} °C</b> (de stookgrens).")
+        else:
+            punten.append(f"De stookgrens ligt voorlopig rond <b>{_getal(grens, 1)} °C</b>, maar dat is nog niet zeker: "
+                          "het was in de meetperiode bijna steeds koud genoeg om te stoken. In het voorjaar wordt dit preciezer.")
+        if pg > 0:
+            punten.append(f"Elke graad kouder kost <b>{_getal(pg, 2)} m³ gas per dag</b> extra (≈ {_eur(pg * prijs_gas)}).")
+            if grens > 10:
+                verschil = pg * 10
+                uit["kop"].append({"waarde": _eur(verschil * prijs_gas), "tekst": "meer aan gas op een dag van 0 °C dan op een dag van 10 °C"})
+                punten.append(f"Een dag van 0 °C kost daardoor ongeveer <b>{_eur(verschil * prijs_gas)}</b> meer aan gas dan een dag van 10 °C "
+                              f"({_getal(verschil, 1)} m³).")
+        per_deel = [c[48 + g] for g in range(4)]
+        if max(per_deel) > 0:
+            hardst = [GROEP_NAMEN[g] for g in range(4) if per_deel[g] >= 0.9 * max(per_deel)]
+            punten.append(f"Je stookt het hardst in de <b>{' en '.join(hardst)}</b>. "
+                          + ("'s Nachts staat de verwarming duidelijk lager." if per_deel[0] < 0.5 * max(per_deel) else
+                             "Ook 's nachts wordt flink gestookt: de thermostaat gaat 's nachts waarschijnlijk weinig omlaag."))
+        punten.append(f"Je huis reageert met ongeveer <b>{inst.get('traagheid', TRAAGHEID_UUR)} uur vertraging</b> op de buitentemperatuur "
+                      "(zo traag warmen muren en vloer op of koelen ze af).")
+        if c[52] > 0:
+            wind = c[52] * 5 * 2 * 24  # 5 graden onder de stookgrens, wind 40 km/u
+            punten.append(f"Wind telt mee: bij harde wind (40 km/u) op een koude dag gebruik je ongeveer <b>{_getal(wind, 1)} m³</b> meer dan bij windstil weer.")
+        if c[55] < 0:
+            zon = -c[55] * (200 / 500) * 8
+            punten.append(f"Zon helpt: een zonnige dag scheelt ongeveer <b>{_getal(zon, 1)} m³</b> gas.")
+        tabel = {"kop": ["Dagdeel", "Extra gas per uur, per graad kouder"],
+                 "rijen": [[f"{GROEP_NAMEN[g]} ({GROEPEN[g][0]}–{GROEPEN[g][1]} uur)", f"{_getal(max(0.0, per_deel[g]) * 1000, 0)} liter"] for g in range(4)]}
+        uit["secties"].append({"titel": "Verwarmen", "punten": punten, "tabel": tabel})
+
+    # ---- warm water en koken (gas zonder verwarmen)
+    if heeft_gas:
+        c = m["gas"]["c"]
+        wr = weekritme(c)
+        doordeweeks = sum(wr[:5]) / 5
+        punten = [f"Zonder verwarmen gebruik je doordeweeks ongeveer <b>{_getal(doordeweeks, 2)} m³ gas per dag</b> voor douchen, koken en warm water "
+                  f"(≈ {_eur(doordeweeks * prijs_gas)})."]
+        hoog = max(range(7), key=lambda d: wr[d])
+        if wr[hoog] > doordeweeks * 1.05:
+            extra = wr[hoog] - doordeweeks
+            punten.append(f"Op <b>{WEEKDAG[hoog]}</b> is dat het meest: {_getal(wr[hoog], 2)} m³, "
+                          f"{_getal(100 * extra / doordeweeks, 0)}% meer dan een gewone doordeweekse dag (bijvoorbeeld meer douchen).")
+            uit["kop"].append({"waarde": f"+{_getal(100 * extra / doordeweeks, 0)}%", "tekst": f"warm water op {WEEKDAG[hoog]}"})
+        for weekend, naam in ((False, "doordeweeks"), (True, "in het weekend")):
+            ritme = [sum(dagritme(c, d)[u] for d in (range(5, 7) if weekend else range(5))) for u in range(24)]
+            piek = sorted(range(24), key=lambda u: -ritme[u])[:2]
+            punten.append(f"Piek {naam}: rond <b>{uren_tekst(piek)}</b>.")
+        vak = sum(c[VAKANTIE + groep(u)] for u in range(24))
+        if abs(vak) >= 0.1:
+            punten.append(f"In de schoolvakantie gebruik je {'meer' if vak > 0 else 'minder'} gas: {'+' if vak > 0 else '−'}{_getal(abs(vak), 2)} m³ per dag.")
+        tabel = {"kop": ["Dag", "Gas zonder verwarmen"], "rijen": [[WEEKDAG[d], f"{_getal(wr[d], 2)} m³"] for d in range(7)]}
+        uit["secties"].append({"titel": "Warm water en koken", "punten": punten, "tabel": tabel})
+
+    # ---- stroom
+    c = m["stroom"]["c"]
+    wr = weekritme(c)
+    doordeweeks = sum(wr[:5]) / 5
+    punten = []
+    if ins.get("sluip_w") is not None:
+        jaar = ins["sluip_w"] * 8.76 * prijs_stroom
+        punten.append(f"Je <b>sluipverbruik</b> (wat altijd aan staat: koelkast, router, apparaten op stand-by) is ongeveer "
+                      f"<b>{ins['sluip_w']} W</b>. Dat is ≈ {_eur(jaar)} per jaar.")
+        uit["kop"].append({"waarde": _eur(jaar), "tekst": f"per jaar aan sluipverbruik ({ins['sluip_w']} W)"})
+    donker = max(0.0, c[53]) * 8 + max(0.0, c[54]) * 3
+    if donker >= 0.1:
+        punten.append(f"Op een donkere dag brandt er meer licht: ongeveer <b>{_getal(donker, 1)} kWh</b> extra (≈ {_eur(donker * prijs_stroom)}).")
+    if m["weer"] and m["stroom"]["per_graad"] > 0.1:
+        punten.append(f"Ook stroom hangt af van de kou: <b>{_getal(m['stroom']['per_graad'], 2)} kWh per graad kouder</b> per dag "
+                      "(bijvoorbeeld elektrische kachels of de pomp van de cv).")
+    if c[55] < -0.05:
+        punten.append("Op zonnige dagen gebruik je minder stroom van het net.")
+    hoog = max(range(7), key=lambda d: wr[d])
+    if wr[hoog] > doordeweeks * 1.05:
+        punten.append(f"Op <b>{WEEKDAG[hoog]}</b> gebruik je de meeste stroom: {_getal(wr[hoog], 1)} kWh, "
+                      f"{_getal(100 * (wr[hoog] - doordeweeks) / doordeweeks, 0)}% meer dan doordeweeks.")
+    for weekend, naam in ((False, "doordeweeks"), (True, "in het weekend")):
+        ritme = [sum(dagritme(c, d)[u] for d in (range(5, 7) if weekend else range(5))) for u in range(24)]
+        piek = sorted(range(24), key=lambda u: -ritme[u])[:2]
+        punten.append(f"Piek {naam}: rond <b>{uren_tekst(piek)}</b>.")
+    vak = sum(c[VAKANTIE + groep(u)] for u in range(24))
+    if abs(vak) >= 0.3:
+        punten.append(f"In de schoolvakantie: {'+' if vak > 0 else '−'}{_getal(abs(vak), 1)} kWh per dag.")
+    tabel = {"kop": ["Dag", "Stroom (zonder kou en donker)"], "rijen": [[WEEKDAG[d], f"{_getal(wr[d], 1)} kWh"] for d in range(7)]}
+    uit["secties"].append({"titel": "Stroom", "punten": punten, "tabel": tabel})
+
+    # ---- hoe goed, en hoe hij leert
+    punten = []
+    for s in v["soorten"]:
+        i = ins.get(s, {})
+        if i.get("dagen"):
+            punten.append(f"{'Gas' if s == 'gas' else 'Stroom'}: gemiddeld <b>{i['gem_afwijking_pct']}%</b> naast per dag, "
+                          f"{i['binnen_band']} van de {i['dagen']} dagen binnen de band.")
+    punten.append(f"Geleerd van <b>{_getal(v['uren_gemeten'], 0)} uur</b> aan metingen"
+                  + (f", vanaf {date.fromtimestamp(v['eerste_meting']).strftime('%d-%m-%Y')}" if v.get("eerste_meting") else "") + ".")
+    if inst:
+        punten.append(f"Recente weken tellen het zwaarst: een meting van {inst.get('halfwaarde')} dagen geleden telt half zo zwaar. "
+                      "Elke nacht kijkt hij opnieuw welke instelling het best voorspelt.")
+    punten.append("Feestdagen rekent hij als een zondag, schoolvakanties (regio Noord) apart.")
+    uit["secties"].append({"titel": "Hoe goed en hoe hij leert", "punten": punten})
+    return uit
