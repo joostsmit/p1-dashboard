@@ -69,7 +69,8 @@
   </div>
   <details><summary>Hoe werkt de voorspelling?</summary>
     <p>De Pi legt elk uur van je verbruik naast het weer van dat uur (temperatuur, zon en wind, van het KNMI via Open-Meteo).
-    Daaruit leert hij je vaste ritme per uur (doordeweeks en in het weekend apart), hoeveel extra gas en stroom er nodig is
+    Daaruit leert hij je vaste ritme per uur (doordeweeks en in het weekend apart), het eigen ritme per weekdag
+    (bijvoorbeeld als er op zondag na het sporten meer gedoucht wordt), wat er anders is in de schoolvakanties (regio Noord), feestdagen als een zondag, hoeveel extra gas en stroom er nodig is
     als het kouder wordt dan je stookgrens (apart voor nacht, ochtend, dag en avond), wat wind en zon doen en hoeveel licht er brandt als het donker is.
     Recente weken tellen zwaarder, zodat hij meeleert als je gewoontes veranderen.</p>
     <p>Met de weersverwachting voor de komende dagen rekent hij dan je verbruik uit. Na ruim twee weken is er geen verwachting meer:
@@ -697,7 +698,7 @@ function dagVs(container, dagen, soort) {
     hit.addEventListener("mousemove", ev => {
       const naam = datum.toLocaleDateString("nl-NL", {weekday: "long", day: "numeric", month: "long"});
       const e = EENHEID[soort], dec = DEC[soort];
-      let tekst = `<b>${naam}</b>${d.temp != null ? ` · gem. ${num(d.temp)} °C` : ""}<br>`;
+      let tekst = `<b>${naam}</b>${d.temp != null ? ` · gem. ${num(d.temp)} °C` : ""}${d.feestdag ? " · feestdag" : ""}${d.vakantie ? " · schoolvakantie" : ""}<br>`;
       if (q.echt != null) {
         const p = procent(q.echt, q.voorspeld);
         tekst += `Echt: <b>${num(q.echt, dec)} ${e}</b><br>Voorspeld: ${num(q.voorspeld, dec)} ${e}`

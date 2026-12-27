@@ -585,6 +585,8 @@ def maak_demo_data():
         imp += kw * random.uniform(0.6, 1.4) / 12
         stook = max(0.0, 15.5 - temp) * (0.035 if 6 <= u < 23 else 0.012)
         warm_water = 0.25 if (7 <= u < 8 and not weekend) or (9 <= u < 10 and weekend) or 18 <= u < 19 else 0.01
+        if t.weekday() == 6 and 16 <= u < 18:
+            warm_water += 0.45  # zondag: na het sporten douchen
         gas += (stook + warm_water) * random.uniform(0.5, 1.5) / 12
         rijen.append((int(t.timestamp()), round(imp, 3), round(exp, 3), round(gas, 3), "meter"))
         t += timedelta(minutes=5)

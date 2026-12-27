@@ -7,6 +7,8 @@ Hoe het werkt (alleen standaard Python, licht genoeg voor een Raspberry Pi):
 - Een lineair model (kleinste kwadraten, recente weken tellen zwaarder) leert:
     * het vaste patroon per uur van de dag, apart voor doordeweeks en het weekend
       (douchen, koken, wasmachine, sluipverbruik);
+    * het eigen ritme per weekdag (bijv. op zondag sporten en douchen), feestdagen tellen als zondag,
+      en wat er anders is in de schoolvakanties (regio Noord);
     * hoeveel extra er gestookt wordt als het kouder is dan de "stookgrens", apart voor nacht,
       ochtend, dag en avond (thermostaatprogramma), met de wind erbij;
     * hoeveel meer licht er brandt als het donker is, en wat de zon doet.
@@ -33,7 +35,65 @@ TRAAGHEID_UUR = 8       # het huis reageert vertraagd op de buitentemperatuur
 NORMAAL_TEMP = [3.9, 3.9, 5.9, 8.7, 12.2, 14.9, 17.2, 17.5, 15.1, 11.5, 7.6, 4.8]
 
 GROEPEN = [(0, 6), (6, 10), (10, 17), (17, 24)]  # nacht, ochtend, dag, avond
-N_KENMERKEN = 48 + 4 + 1 + 2 + 1
+DAGTYPE = 56      # 7 weekdagen x 4 dagdelen: het eigen ritme per dag (bijv. zondag sporten en douchen)
+VAKANTIE = 84     # schoolvakantie x 4 dagdelen
+N_KENMERKEN = 88
+# Hoe voorzichtig het model is per soort kenmerk (hoger = pas een effect als het vaak terugkomt)
+DEMPING = [0.02] * 56 + [0.5] * 28 + [0.3] * 4
+
+# Schoolvakanties regio Noord (Alkmaar), adviesdata van de Rijksoverheid. Elk jaar aanvullen.
+SCHOOLVAKANTIES = [
+    ("2025-10-18", "2025-10-26"), ("2025-12-20", "2026-01-04"), ("2026-02-21", "2026-03-01"),
+    ("2026-04-25", "2026-05-03"), ("2026-07-04", "2026-08-16"),
+    ("2026-10-10", "2026-10-18"), ("2026-12-19", "2027-01-03"), ("2027-02-20", "2027-02-28"),
+    ("2027-04-24", "2027-05-02"), ("2027-07-10", "2027-08-22"),
+    ("2027-10-16", "2027-10-24"), ("2027-12-25", "2028-01-09"), ("2028-02-19", "2028-02-27"),
+    ("2028-04-29", "2028-05-07"), ("2028-07-15", "2028-08-27"),
+]
+
+
+def pasen(jaar):
+    """Paaszondag (rekenregel van Gauss/Meeus)."""
+    a, b, c = jaar % 19, jaar // 100, jaar % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    maand = (h + l - 7 * m + 114) // 31
+    return date(jaar, maand, (h + l - 7 * m + 114) % 31 + 1)
+
+
+_FEESTDAGEN = {}
+
+
+def feestdag(d):
+    """Officiële vrije dag in Nederland? (telt in het model als een zondag)"""
+    if d.year not in _FEESTDAGEN:
+        p = pasen(d.year)
+        koning = date(d.year, 4, 27)
+        if koning.weekday() == 6:
+            koning = date(d.year, 4, 26)
+        dagen = {date(d.year, 1, 1), p, p + timedelta(days=1), koning, p + timedelta(days=39),
+                 p + timedelta(days=49), p + timedelta(days=50), date(d.year, 12, 25), date(d.year, 12, 26)}
+        if d.year % 5 == 0:
+            dagen.add(date(d.year, 5, 5))  # Bevrijdingsdag: vrij in lustrumjaren
+        _FEESTDAGEN[d.year] = dagen
+    return d in _FEESTDAGEN[d.year]
+
+
+_VAKANTIES = [(date.fromisoformat(a), date.fromisoformat(b)) for a, b in SCHOOLVAKANTIES]
+
+
+def schoolvakantie(d):
+    return any(a <= d <= b for a, b in _VAKANTIES)
+
+
+def dagtype(d):
+    """0 = maandag ... 6 = zondag; een feestdag telt als zondag."""
+    return 6 if feestdag(d) else d.weekday()
 
 
 def groep(uur):
@@ -200,8 +260,12 @@ def kenmerken(t, w, teff, grens):
     """Kenmerken van één uur als [(index, waarde)] (meeste zijn 0, dus kort lijstje)."""
     dt = datetime.fromtimestamp(t)
     u = dt.hour
-    weekend = dt.weekday() >= 5
-    k = [(u + (24 if weekend else 0), 1.0)]
+    d = dt.date()
+    soort_dag = dagtype(d)
+    weekend = soort_dag >= 5
+    k = [(u + (24 if weekend else 0), 1.0), (DAGTYPE + soort_dag * 4 + groep(u), 1.0)]
+    if schoolvakantie(d):
+        k.append((VAKANTIE + groep(u), 1.0))
     if w is not None:
         kou = max(0.0, grens - teff)
         if kou:
@@ -219,18 +283,21 @@ def kenmerken(t, w, teff, grens):
 
 def los_op(A, b):
     """Los A x = b op (A symmetrisch positief definiet) met Cholesky."""
+    from operator import mul
     n = len(A)
     L = [[0.0] * n for _ in range(n)]
     for i in range(n):
+        Li = L[i]
         for j in range(i + 1):
-            s = A[i][j] - sum(L[i][k] * L[j][k] for k in range(j))
+            Lj = L[j]
+            s = A[i][j] - sum(map(mul, Li[:j], Lj[:j]))
             if i == j:
-                L[i][i] = math.sqrt(max(s, 1e-12))
+                Li[i] = math.sqrt(max(s, 1e-12))
             else:
-                L[i][j] = s / L[j][j]
+                Li[j] = s / Lj[j]
     y = [0.0] * n
     for i in range(n):
-        y[i] = (b[i] - sum(L[i][k] * y[k] for k in range(i))) / L[i][i]
+        y[i] = (b[i] - sum(map(mul, L[i][:i], y[:i]))) / L[i][i]
     x = [0.0] * n
     for i in reversed(range(n)):
         x[i] = (y[i] - sum(L[k][i] * x[k] for k in range(i + 1, n))) / L[i][i]
@@ -263,7 +330,7 @@ class Sommen:
     def oplossen(self):
         # kleine 'ridge': voorkomt rare uitschieters bij kenmerken die (nog) weinig voorkomen
         # (per kenmerk naar verhouding, zodat grote en kleine getallen even zwaar meetellen)
-        A = [[v + (0.02 * v + 1e-9 if i == j else 0.0) for j, v in enumerate(r)] for i, r in enumerate(self.A)]
+        A = [[v + (DEMPING[i] * v + 1e-9 if i == j else 0.0) for j, v in enumerate(r)] for i, r in enumerate(self.A)]
         # kenmerken die nooit voorkomen: vastzetten op 0
         for i in range(N_KENMERKEN):
             if self.A[i][i] == 0:
@@ -461,6 +528,7 @@ def bereken(uurverbruik, weer, nu, weer_bron=None, instellingen=None):
         vooruit = (d - vandaag).days
         temps = [r["temp"] for r in rs if r["temp"] is not None]
         dag = {"datum": key, "vooruit": vooruit, "temp": round(sum(temps) / len(temps), 1) if temps else None,
+               "feestdag": feestdag(d), "vakantie": schoolvakantie(d),
                "normaal_weer": any(r["normaal_weer"] for r in rs)}
         for soort in soorten:
             m = uitkomst["soorten"][soort]
@@ -492,9 +560,7 @@ def bereken(uurverbruik, weer, nu, weer_bron=None, instellingen=None):
         else:
             inzicht[soort] = {}
         inzicht[soort]["per_graad"] = round(m["per_graad"], 3) if weer_aan else None
-        c = m["c"]
-        inzicht[soort]["patroon_doordeweeks"] = [round(max(0.0, c[u]), 4) for u in range(24)]
-        inzicht[soort]["patroon_weekend"] = [round(max(0.0, c[24 + u]), 4) for u in range(24)]
+
     # sluipverbruik: het laagste stroomverbruik dat elke nacht terugkomt (10% laagste uren van de laatste 30 dagen)
     laag = sorted(v["stroom"] for t, v in gemeten.items() if v["stroom"] is not None and t > nu - 30 * DAG)
     if laag:
