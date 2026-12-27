@@ -14,7 +14,9 @@ Draait als systemd-dienst op een Raspberry Pi 4 (2 GB).
 ## Structuur
 - `p1_dashboard.py`: webserver, meten, opslag (SQLite), API's. Pagina's staan in `PAGINAS`.
 - `voorspelling.py`: voorspelling van stroom en gas (regressie, alleen standaard Python).
-- `index.html` (homepage met tegels, lijst `TEGELS`), `energie.html`, `pi.html`, gedeelde stijl in `stijl.css`.
+- `portefeuille.py`: Degiro-exports (CSV) inlezen en doorrekenen, eigen database `portefeuille.db`.
+  De repo is openbaar: nooit echte posities, bedragen of doelen in code, demo of commits.
+- `index.html` (homepage met tegels, lijst `TEGELS`), `energie.html`, `pi.html`, `portefeuille.html`, gedeelde stijl in `stijl.css`.
 - `installeer_pi.sh`: installeert de dienst op de Pi.
 
 ## Testen

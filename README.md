@@ -108,6 +108,20 @@ foutmeldingen van de SD-kaart, vrije opslag, geheugen, database, back-up, of de 
 De updates worden elke 6 uur bekeken (er wordt niets automatisch geïnstalleerd). Installeren doe je op de Pi met
 `sudo apt update && sudo apt full-upgrade`. Een nieuwe versie van het dashboard zelf installeer je met **Bijwerken** onderaan de Pi-pagina.
 
+## Portefeuille (Degiro)
+
+Op `/portefeuille` zie je je beleggingen: waarde, rendement, verdeling tegenover je doel en een prognose.
+Bijwerken doe je met CSV-exports van Degiro, onderaan de pagina (sleep ze er samen in):
+
+| Export | Waarvoor |
+|---|---|
+| Transacties | aantallen en aankoopprijs |
+| Rekeningoverzicht | stortingen en vrij saldo |
+| Portefeuille | actuele koersen (kun je ook per positie met de hand invullen) |
+
+Kies bij Transacties en Rekeningoverzicht een periode vanaf je eerste storting. Dubbel uploaden kan geen kwaad: regels die er al zijn tellen niet nog eens mee.
+Alles staat alleen op de Pi in `portefeuille.db`, niet op GitHub. Het dashboard heeft geen login: wie op je netwerk zit, kan de pagina openen.
+
 ## Een tegel toevoegen
 
 Tegels staan in `index.html` in de lijst `TEGELS`. Een nieuwe tegel = een regel in die lijst plus een functie die de inhoud maakt

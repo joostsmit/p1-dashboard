@@ -35,6 +35,7 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import portefeuille
 import voorspelling
 
 MAP = os.path.dirname(os.path.abspath(__file__))
@@ -1745,10 +1746,12 @@ def zet_agenda_link(link):
 
 # ---------------------------------------------------------------- webserver
 HTML = "text/html; charset=utf-8"
+MAX_UPLOAD = 100 * 1024 * 1024  # meer past niet goed in het geheugen van de Pi
 PAGINAS = {  # adres -> (bestand, soort)
     "/": ("index.html", HTML), "/index.html": ("index.html", HTML),  # homepage met tegels
     "/energie": ("energie.html", HTML),                               # volledig energie-overzicht
     "/pi": ("pi.html", HTML),                                         # gezondheid van de Pi
+    "/portefeuille": ("portefeuille.html", HTML),                     # beleggingen bij Degiro
     "/stijl.css": ("stijl.css", "text/css; charset=utf-8"),
 }
 
@@ -1814,11 +1817,17 @@ class Handler(BaseHTTPRequestHandler):
             self.json(versie())
         elif url.path == "/api/gezondheid":
             self.json(gezondheid())
+        elif url.path == "/api/portefeuille":
+            self.json(portefeuille.overzicht())
         else:
             self.stuur(404, "text/plain", b"Niet gevonden")
 
     def do_POST(self):
         url = urlparse(self.path)
+        if int(self.headers.get("Content-Length", 0)) > MAX_UPLOAD:
+            self.close_connection = True
+            self.json({"ok": False, "fout": "Dit bestand is te groot."}, 413)
+            return
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         try:
             if url.path == "/api/factuur":
@@ -1849,6 +1858,19 @@ class Handler(BaseHTTPRequestHandler):
                 r = importeer_csv(body.decode("utf-8", errors="replace"))
                 print(f"CSV ingelezen: {r['aantal']} standen, {r['van']} t/m {r['tot']}, {r['soort']} ({time.time() - start:.1f} s)")
                 self.json({"ok": True, **r})
+            elif url.path == "/api/portefeuille/csv":
+                # 'gewijzigd' = tijd van het bestand (ms): de dag waarop je de export maakte
+                ms = parse_qs(url.query).get("gewijzigd", [None])[0]
+                r = portefeuille.importeer(body, min(date.fromtimestamp(int(ms) / 1000), date.today()) if ms else None)
+                print(f"Degiro-export ingelezen: {r['soort']}, {r['nieuw']} nieuwe regels", flush=True)
+                self.json({"ok": True, **r})
+            elif url.path == "/api/portefeuille/koers":
+                d = json.loads(body)
+                portefeuille.zet_koers(d["isin"], d["koers"], d.get("datum"))
+                self.json({"ok": True})
+            elif url.path == "/api/portefeuille/instellingen":
+                portefeuille.zet_instellingen(json.loads(body))
+                self.json({"ok": True})
             else:
                 self.stuur(404, "text/plain", b"Niet gevonden")
         except Exception as e:
@@ -1875,6 +1897,10 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("DELETE FROM tarieven WHERE vanaf = ?", (q["vanaf"][0],))
                 db.commit()
             self.json({"ok": True})
+        elif url.path == "/api/portefeuille":
+            portefeuille.wis()
+            print("Portefeuille gewist", flush=True)
+            self.json({"ok": True})
         elif url.path == "/api/csv":
             with db_lock:
                 n = db.execute("DELETE FROM standen WHERE bron = 'csv'").rowcount
@@ -1889,6 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    portefeuille.start(os.path.join(MAP, "demo_portefeuille.db" if DEMO else "portefeuille.db"), DEMO)
     if DEMO:
         maak_demo_data()
     else:

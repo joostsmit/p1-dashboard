@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portefeuille · Thuis</title>
+<link rel="stylesheet" href="/stijl.css">
+<style>
+.ringen { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; text-align: center; }
+.ringen svg { max-width: 170px; margin: 0 auto; }
+.ringen text { font-size: 15px; fill: var(--text); }
+.balk { margin-top: 12px; font-size: 13px; }
+.balk-kop { display: flex; justify-content: space-between; gap: 10px; }
+.balk-kop span:last-child { color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.balk-spoor { position: relative; height: 8px; background: var(--surface2); border-radius: 4px; margin-top: 5px; }
+.balk-spoor i { display: block; height: 100%; border-radius: 4px; }
+.balk-spoor u { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); }
+.stap { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border); }
+.stap:last-child { border-bottom: 0; }
+.stap > i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; border: 2px solid var(--warn); color: var(--warn); }
+.stap.klaar > i { background: var(--good); border-color: var(--good); color: #0b0b12; }
+.stap b { font-weight: 600; }
+.positie-kop { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.positie .mini { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.koers-vorm { margin-top: 12px; align-items: center; }
+.koers-vorm input { width: 100px; }
+.vak { border: 2px dashed var(--border); border-radius: 16px; padding: 22px 16px; text-align: center; margin-top: 12px; }
+.vak.over { border-color: var(--stroom); background: var(--surface2); }
+.vak input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.vak label { display: inline-block; background: var(--stroom); color: #fff; border-radius: 999px; padding: 8px 18px; cursor: pointer; font-size: 14px; }
+.vak input:focus-visible + label { outline: 2px solid var(--text); outline-offset: 2px; }
+#inst h4 { margin: 18px 0 0; font-size: 14px; }
+#inst td { border: 0; padding: 4px 8px 4px 0; text-align: left; }
+#inst input.kort { width: 80px; }
+#inst input[type=checkbox] { width: auto; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <a class="terug" href="/">‹ Thuis</a>
+      <h1>Portefeuille</h1>
+      <div class="sub" id="peil">Laden...</div>
+    </div>
+  </header>
+  <div id="meldingen"></div>
+  <div id="inhoud"></div>
+
+  <h2>Gegevens verversen</h2>
+  <div class="card" style="margin-top:0">
+    <div class="sub">Exporteer bij Degiro als CSV. Je mag ze allemaal tegelijk kiezen, de pagina herkent ze vanzelf.</div>
+    <table id="uploads"></table>
+    <div class="vak" id="vak">
+      <input type="file" id="bestanden" accept=".csv,text/csv" multiple><label for="bestanden">CSV's kiezen</label>
+      <div class="sub" style="margin-top:8px">of sleep ze hierheen</div>
+    </div>
+    <div class="melding" id="melding-csv" role="status"></div>
+    <button id="wis" style="margin-top:8px;display:none">Alle ingelezen gegevens wissen</button>
+  </div>
+
+  <div class="card">
+    <details id="inst-blok" style="margin:0"><summary style="font-size:15px;color:var(--text)">Doelen en instellingen</summary>
+      <form id="inst" style="display:block"></form></details>
+  </div>
+  <div class="sub" style="margin-top:20px">Geen beleggingsadvies. De prognose is een rekensom met een vast rendement, geen garantie.</div>
+</main>
+<div class="tip" id="tip"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const num = (v, d = 0) => v == null ? "–" : v.toLocaleString("nl-NL", {minimumFractionDigits: d, maximumFractionDigits: d});
+const eur = (v, d = 0) => v == null ? "–" : (Math.round(v * 10 ** d) < 0 ? "−" : "") + "€ " + num(Math.abs(v), d);
+const plus = (v, f) => v == null ? "–" : (v >= 0 ? "+" : "−") + f(Math.abs(v));
+const pct = (v, d = 1) => num(v, d) + "%";
+const veilig = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const datum = d => new Date(d).toLocaleDateString("nl-NL", {day: "numeric", month: "short", year: "numeric"});
+const KLEUREN = ["var(--blauw)", "var(--terug)", "var(--warn)", "var(--stroom)", "var(--gas)", "var(--termijn)"];
+const LIJNEN = ["var(--termijn)", "var(--blauw)", "var(--terug)", "var(--stroom)"];
+let P = null;
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// ---------------------------------------------------------------- onderdelen van de pagina
+function ring(delen, midden) {
+  const R = 60, omtrek = 2 * Math.PI * R, som = delen.reduce((s, d) => s + d.w, 0) || 1;
+  let op = 0;
+  const bogen = delen.filter(d => d.w > 0).map(d => {
+    const l = d.w / som * omtrek, b = `<circle cx="80" cy="80" r="${R}" fill="none" stroke="${d.kleur}" stroke-width="20"
+      stroke-dasharray="${Math.max(l - 2, 1)} ${omtrek}" stroke-dashoffset="${-op}" transform="rotate(-90 80 80)"><title>${veilig(d.naam)}: ${pct(d.w / som * 100)}</title></circle>`;
+    op += l; return b;
+  }).join("");
+  return `<svg viewBox="0 0 160 160" role="img" aria-label="${veilig(midden)}: ${veilig(delen.map(d => `${d.naam} ${pct(d.w / som * 100)}`).join(", "))}">${bogen}<text x="80" y="85" text-anchor="middle">${midden}</text></svg>`;
+}
+
+function verdelingHtml(p) {
+  const v = p.verdeling.map((g, i) => ({...g, kleur: KLEUREN[i % KLEUREN.length]}));
+  const doelen = v.filter(g => g.doel != null);
+  const schaal = Math.max(...v.map(g => Math.max(g.pct, g.doel || 0)), 1);
+  return `<div class="card"><h3>Verdeling${doelen.length ? ": nu en doel" : ""}</h3>
+    <div class="ringen"${doelen.length ? "" : ` style="grid-template-columns:1fr"`}>${ring(v.map(g => ({...g, w: g.pct})), "Nu")}${doelen.length ? ring(doelen.map(g => ({...g, w: g.doel})), "Doel") : ""}</div>
+    ${v.map(g => `<div class="balk"><div class="balk-kop"><span><i class="dot" style="background:${g.kleur}"></i> ${veilig(g.naam)}</span>
+      <span>${pct(g.pct)}${g.doel != null ? ` / ${g.max ? "max. " : ""}${num(g.doel)}%` : ""} · ${eur(g.waarde)}</span></div>
+      <div class="balk-spoor"><i style="width:${g.pct / schaal * 100}%;background:${g.kleur}"></i>${g.doel != null ? `<u style="left:calc(${g.doel / schaal * 100}% - 1px)"></u>` : ""}</div></div>`).join("")}
+    ${doelen.length ? `<div class="sub" style="margin-top:10px">Het witte streepje is je doel.</div>` : ""}</div>`;
+}
+
+function strategieHtml(p) {
+  const stappen = p.verdeling.filter(g => g.doel != null).map(g => {
+    if (g.max) return {klaar: g.pct <= g.doel, naam: `${g.naam}: maximaal ${num(g.doel)}%`, sub: `Nu ${pct(g.pct)}`};
+    // "op doel" = hooguit een tiende onder het doel
+    const klaar = g.pct >= g.doel * .9;
+    const stuks = g.koers ? Math.floor(Math.min(g.tekort, p.cash) / g.koers) : 0;
+    return {klaar, naam: `${g.naam}: doel ${num(g.doel)}%`,
+      sub: klaar ? `Nu ${pct(g.pct)}` : g.waarde === 0 ? "Nog niet gestart"
+        : `Nu ${pct(g.pct)}, nog ${eur(g.tekort)} te gaan${stuks > 0 ? `. Je vrije saldo is genoeg voor ${stuks} stuks` : ""}`};
+  });
+  const m = p.instellingen.maandinleg;
+  if (m && p.inleg_per_maand != null) stappen.push({klaar: p.inleg_per_maand >= m, naam: `Inleg: ${eur(m)} per maand`, sub: `Gemiddeld ${eur(p.inleg_per_maand)} per maand in het laatste halfjaar`});
+  return `<div class="card"><h3>Strategie</h3>${stappen.length ? stappen.map(s =>
+      `<div class="stap${s.klaar ? " klaar" : ""}"><i>${s.klaar ? "✓" : "!"}</i><div><b>${veilig(s.naam)}</b><div class="sub">${veilig(s.sub)}</div></div></div>`).join("")
+    : `<div class="sub" style="margin:10px 0">Stel je doelen in, dan zie je hier hoe ver je bent.</div><button type="button" id="naar-inst">Doelen instellen</button>`}
+    ${p.cash > 0 && p.cash > p.totaal * .02 ? `<div class="banner">Je hebt <b>${eur(p.cash)}</b> vrij saldo dat niet belegd is.</div>` : ""}</div>`;
+}
+
+function positieHtml(x) {
+  const bron = {csv: "uit je export", handmatig: "zelf ingevuld", transactie: "van je laatste transactie"}[x.koers_bron];
+  return `<div class="card positie"><div class="positie-kop"><h3>${veilig(x.product)}</h3><b class="${x.winst >= 0 ? "good" : "bad"}">${plus(x.winst_pct, v => pct(v))}</b></div>
+    <div class="sub">${num(x.aantal, Number.isInteger(x.aantal) ? 0 : 3)} stuks · ${veilig(x.isin)}</div>
+    ${`<div class="mini"><div>Waarde<b>${eur(x.waarde)}</b></div><div>Winst<b class="${x.winst >= 0 ? "good" : "bad"}">${plus(x.winst, v => eur(v))}</b></div><div>Gem. aankoop<b>${eur(x.gem_aankoop, 2)}</b></div></div>`}
+    <form class="koers-vorm" data-isin="${veilig(x.isin)}"><label class="sub">Koers € <input inputmode="decimal" value="${num(x.koers, 2)}" aria-label="Koers van ${veilig(x.product)}"></label><button>Opslaan</button></form>
+    <div class="sub" style="margin-top:6px${x.oud || x.koers_bron === "transactie" ? ";color:var(--warn)" : ""}">Koers ${bron}, ${datum(x.koers_datum)}</div></div>`;
+}
+
+function prognoseGrafiek(box, g) {
+  const W = Math.max(300, box.clientWidth || 700), H = 260, L = 4, R = 52, T = 10, B = 26;
+  const max = Math.max(...g.lijnen.flatMap(l => l.waarden)), ruw = max / 4, p = 10 ** Math.floor(Math.log10(ruw));
+  const stap = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= ruw), top = stap * Math.ceil(max / stap);
+  const x = i => L + 8 + (W - L - R - 16) * i / g.jaren, y = v => T + (H - T - B) * (1 - v / top);
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Prognose van je vermogen per jaar"});
+  for (let v = 0; v <= top + 1; v += stap) {
+    el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--grid)"}, svg);
+    el("text", {x: W - R + 6, y: y(v) + 4}, svg).textContent = v >= 1000 ? `${num(v / 1000, stap % 1000 ? 1 : 0)}k` : num(v);
+  }
+  const elke = Math.ceil(g.jaren / (W < 500 ? 5 : 15));
+  for (let i = 0; i <= g.jaren; i += elke) el("text", {x: x(i), y: H - 6, "text-anchor": "middle"}, svg).textContent = g.start + i;
+  g.lijnen.forEach((l, k) => el("path", {d: "M" + l.waarden.map((v, i) => `${x(i)},${y(v)}`).join(" L"), fill: "none", stroke: LIJNEN[k], "stroke-width": 2.5,
+    "stroke-linejoin": "round", ...(k ? {} : {"stroke-dasharray": "5 4"})}, svg));
+  const lijn = el("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-opacity": 0, "stroke-dasharray": "3 3"}, svg);
+  const vlak = el("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"}, svg), tip = $("tip");
+  const wijs = ev => {
+    const b = svg.getBoundingClientRect(), i = Math.max(0, Math.min(g.jaren, Math.round(((ev.clientX - b.left) * W / b.width - L - 8) / (W - L - R - 16) * g.jaren)));
+    lijn.setAttribute("x1", x(i)); lijn.setAttribute("x2", x(i)); lijn.setAttribute("stroke-opacity", .6);
+    tip.innerHTML = `<b>${g.leeftijd ? "Leeftijd " : ""}${g.start + i}</b><br>` + g.lijnen.map((l, k) => `<i class="dot" style="background:${LIJNEN[k]}"></i> ${l.inleg ? eur(l.inleg) + " per maand" : "Geen inleg"}: <b>${eur(l.waarden[i])}</b>`).join("<br>");
+    tip.style.display = "block";
+    tip.style.left = Math.max(8, Math.min(ev.clientX + 12, innerWidth - tip.offsetWidth - 8)) + "px"; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 10) + "px";
+  };
+  vlak.addEventListener("pointermove", wijs); vlak.addEventListener("pointerdown", wijs);
+  vlak.addEventListener("pointerleave", () => { tip.style.display = "none"; lijn.setAttribute("stroke-opacity", 0); });
+  box.replaceChildren(svg);
+}
+
+const tegel = (l, w, extra = "", klas = "") => `<div class="tile"><div class="label">${l}</div><div class="val ${klas}">${w}</div><div class="extra">${extra || "&nbsp;"}</div></div>`;
+
+function teken() {
+  const p = P;
+  $("uploads").innerHTML = [["Transacties", "aantallen en aankoopprijs"], ["Rekeningoverzicht", "stortingen en vrij saldo"], ["Portefeuille", "actuele koersen"]].map(([n, w]) => {
+    const u = p.uploads[n];
+    return `<tr><td><b>${n}</b><br><span class="sub">${w}</span></td><td>${u ? `${datum(u.moment)}<br><span class="sub">gegevens t/m ${datum(u.tot)}</span>` : `<span class="sub">nog niet geüpload</span>`}</td></tr>`;
+  }).join("");
+  $("wis").style.display = p.leeg ? "none" : "";
+  $("inst-blok").parentElement.style.display = p.leeg ? "none" : "";
+  if (p.leeg) {
+    $("peil").textContent = "Nog geen gegevens";
+    $("meldingen").innerHTML = "";
+    $("inhoud").innerHTML = `<div class="banner">Upload hieronder je Transacties en je Rekeningoverzicht van Degiro. Kies bij het exporteren een periode vanaf je eerste storting.</div>`;
+    return;
+  }
+  const oud = p.posities.filter(x => x.oud || x.koers_bron === "transactie");
+  $("peil").textContent = `Peildatum ${datum(p.peildatum)}${p.demo ? " · demo" : ""}`;
+  $("meldingen").innerHTML = [...p.let_op, ...(oud.length ? [`De koers van ${oud.length === p.posities.length ? "al je posities" : oud.map(x => x.product).join(" en ")} is oud. Upload een nieuwe Portefeuille-export of vul de koers zelf in bij de positie.`] : [])]
+    .map(t => `<div class="banner">${veilig(t)}</div>`).join("");
+  const g = p.prognose, laatste = g.start + g.jaren;
+  $("inhoud").innerHTML = `
+    <div class="tiles" style="margin-top:16px">
+      ${tegel("Totale waarde", eur(p.totaal), `belegd ${eur(p.belegd)}`)}
+      ${tegel("Totaal ingelegd", eur(p.ingelegd))}
+      ${tegel("Rendement", plus(p.rendement_pct, v => pct(v)), plus(p.rendement, v => eur(v)), p.rendement == null ? "" : p.rendement >= 0 ? "good" : "bad")}
+      ${tegel("Gemiddeld per jaar", plus(p.jaarrendement, v => pct(v)), "telt mee wanneer je inlegde", p.jaarrendement == null ? "" : p.jaarrendement >= 0 ? "good" : "bad")}
+      ${tegel("Vrij saldo", eur(p.cash))}
+    </div>
+    <div class="grid2">${verdelingHtml(p)}${strategieHtml(p)}</div>
+    <div class="card"><h3>${g.leeftijd ? `Tijdlijn naar je ${laatste}e` : `Prognose tot ${laatste}`}</h3>
+      <div class="sub">Bij ${pct(p.instellingen.rendement)} rendement per jaar${g.leeftijd ? "" : ". Vul je geboortejaar in om je leeftijd te zien"}</div>
+      <div id="prognose" style="margin-top:12px;touch-action:pan-y"></div>
+      <div class="tiles" style="margin-top:12px">${g.lijnen.map((l, k) => `<div class="tile" style="background:var(--surface2)"><div class="label"><i class="dot" style="background:${LIJNEN[k]}"></i>${l.inleg ? eur(l.inleg) + " per maand" : "Geen inleg"}</div><div class="val" style="font-size:20px">${eur(l.waarden.at(-1))}</div></div>`).join("")}</div></div>
+    <h2>Posities</h2><div class="grid2">${p.posities.map(positieHtml).join("")}</div>`;
+  prognoseGrafiek($("prognose"), g);
+  document.querySelectorAll(".koers-vorm").forEach(f => f.onsubmit = async ev => {
+    ev.preventDefault();
+    await stuur("/api/portefeuille/koers", {isin: f.dataset.isin, koers: f.querySelector("input").value}, f.nextElementSibling);
+  });
+  if ($("naar-inst")) $("naar-inst").onclick = () => { $("inst-blok").open = true; $("inst-blok").scrollIntoView({behavior: "smooth"}); };
+}
+
+// ---------------------------------------------------------------- instellingen
+function doelRij(naam = "", d = {}) {
+  return `<tr class="doel"><td><input class="naam" value="${veilig(naam)}" placeholder="bijv. Vastgoed" aria-label="Categorie"></td>
+    <td><input class="kort pct" inputmode="decimal" value="${d.doel ?? ""}" aria-label="Doel in procent"> %</td><td><label class="sub"><input type="checkbox" class="max"${d.max ? " checked" : ""}> maximum</label></td></tr>`;
+}
+function tekenInstellingen() {
+  const p = P, i = p.instellingen;
+  if (p.leeg) return;
+  const namen = [...new Set([...p.posities.map(x => x.categorie), ...Object.keys(i.doelen)])];
+  $("inst").innerHTML = `<h4>1. Geef elke positie een categorie</h4>
+    <table style="width:auto">${p.posities.map(x => `<tr><td style="white-space:normal">${veilig(x.product)}</td><td><input class="cat" data-isin="${veilig(x.isin)}" value="${veilig(x.categorie)}" aria-label="Categorie van ${veilig(x.product)}"></td></tr>`).join("")}</table>
+    <h4>2. Doel per categorie</h4><div class="sub">Samen maximaal 100%. Een categorie die je nog niet hebt, mag er ook bij. Vink "maximum" aan als je er niet méér van wilt.</div>
+    <table style="width:auto" id="doelen">${namen.map(n => doelRij(n, i.doelen[n])).join("")}</table><button type="button" id="erbij">+ Categorie</button>
+    <h4>3. Prognose</h4><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
+      <label class="veld">Geboortejaar<input class="kort" id="i-jaar" inputmode="numeric" value="${i.geboortejaar ?? ""}"></label>
+      <label class="veld">Tot leeftijd<input class="kort" id="i-tot" inputmode="numeric" value="${i.doelleeftijd}"></label>
+      <label class="veld">Rendement per jaar (%)<input id="i-rend" inputmode="decimal" value="${String(i.rendement).replace(".", ",")}"></label>
+      <label class="veld">Inleg per maand (€), max. 3<input id="i-scen" value="${i.scenarios.join(" / ")}"></label>
+      <label class="veld">Mijn streefinleg per maand (€)<input id="i-inleg" inputmode="numeric" value="${i.maandinleg ?? ""}"></label></div>
+    <button class="primair" style="margin-top:16px">Opslaan</button><div class="melding" id="melding-inst" role="status"></div>`;
+  $("erbij").onclick = () => $("doelen").insertAdjacentHTML("beforeend", doelRij());
+  // hernoem je een categorie bij een positie, dan gaat de regel met het doel mee
+  document.querySelectorAll("#inst .cat").forEach(c => { let oud = c.value; c.onchange = () => {
+    const nieuw = c.value.trim(), rijen = [...document.querySelectorAll("#inst .doel .naam")];
+    const nogInGebruik = [...document.querySelectorAll("#inst .cat")].some(a => a.value.trim() === oud);
+    const rij = rijen.find(r => r.value === oud);
+    if (nieuw && rijen.some(r => r.value.trim() === nieuw)) { if (rij && !nogInGebruik && !rij.closest("tr").querySelector(".pct").value) rij.closest("tr").remove(); }
+    else if (nieuw && rij && !nogInGebruik) rij.value = nieuw;
+    else if (nieuw) $("doelen").insertAdjacentHTML("beforeend", doelRij(nieuw));
+    oud = nieuw;
+  }; });
+}
+$("inst").onsubmit = async ev => {
+  ev.preventDefault();
+  const doelen = {}, categorieen = {};
+  document.querySelectorAll("#inst .doel").forEach(r => { doelen[r.querySelector(".naam").value] = {doel: r.querySelector(".pct").value, max: r.querySelector(".max").checked}; });
+  document.querySelectorAll("#inst .cat").forEach(c => { categorieen[c.dataset.isin] = c.value; });
+  if (await stuur("/api/portefeuille/instellingen", {doelen, categorieen, geboortejaar: $("i-jaar").value, doelleeftijd: $("i-tot").value, rendement: $("i-rend").value,
+    scenarios: $("i-scen").value.split("/"), maandinleg: $("i-inleg").value}, $("melding-inst"))) { tekenInstellingen(); $("melding-inst").innerHTML = `<span class="good">Opgeslagen.</span>`; }
+};
+
+// ---------------------------------------------------------------- laden en versturen
+async function stuur(adres, gegevens, melding) {
+  try {
+    const r = await (await fetch(adres, {method: "POST", body: JSON.stringify(gegevens)})).json();
+    if (!r.ok) throw new Error(r.fout);
+    await laad(false);
+    return true;
+  } catch (e) { melding.innerHTML = `<span class="bad">${veilig(e.message)}</span>`; return false; }
+}
+async function laad(metInstellingen = true) {
+  try {
+    const p = await (await fetch("/api/portefeuille")).json();
+    if (p.fout) throw new Error(p.fout);
+    P = p; teken();
+    if (metInstellingen) tekenInstellingen();
+  } catch (e) { $("peil").textContent = ""; $("meldingen").innerHTML = `<div class="banner">Kan de portefeuille niet laden: ${veilig(e.message)}</div>`; }
+}
+async function upload(bestanden) {
+  const regels = [], m = $("melding-csv");
+  for (const b of bestanden) {
+    m.innerHTML = regels.concat(`<span class="sub">${veilig(b.name)}: bezig...</span>`).join("<br>");
+    try {
+      const r = await (await fetch(`/api/portefeuille/csv?gewijzigd=${b.lastModified}`, {method: "POST", body: b})).json();
+      if (!r.ok) throw new Error(r.fout);
+      regels.push(`<span class="good">${veilig(b.name)}: ${r.soort} ingelezen, ${r.soort === "Portefeuille" ? `${r.aantal} koersen` : r.nieuw ? `${r.nieuw} nieuwe regels` : "niets nieuws"}.</span>`);
+    } catch (e) { regels.push(`<span class="bad">${veilig(b.name)}: ${veilig(e.message)}</span>`); }
+  }
+  m.innerHTML = regels.join("<br>");
+  await laad();
+}
+$("bestanden").onchange = async ev => { await upload([...ev.target.files]); ev.target.value = ""; };
+const vak = $("vak");
+["dragenter", "dragover"].forEach(n => vak.addEventListener(n, ev => { ev.preventDefault(); vak.classList.add("over"); }));
+["dragleave", "drop"].forEach(n => vak.addEventListener(n, ev => { ev.preventDefault(); vak.classList.remove("over"); }));
+vak.addEventListener("drop", ev => upload([...ev.dataTransfer.files]));
+$("wis").onclick = async () => {
+  if (!confirm("Alle ingelezen Degiro-gegevens en koersen van de Pi wissen? Je doelen blijven staan.")) return;
+  const r = await (await fetch("/api/portefeuille", {method: "DELETE"})).json().catch(() => ({}));
+  $("melding-csv").innerHTML = r.ok ? `<span class="good">Gewist.</span>` : `<span class="bad">Wissen is niet gelukt.</span>`;
+  laad();
+};
+let breedte = innerWidth;
+addEventListener("resize", () => { if (P && !P.leeg && Math.abs(innerWidth - breedte) > 30) { breedte = innerWidth; prognoseGrafiek($("prognose"), P.prognose); } });
+laad();
+</script>
+</body>
+</html>
