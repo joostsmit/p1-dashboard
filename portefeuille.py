@@ -346,6 +346,7 @@ def zet_koers(isin, koers, datum=None):
 
 # ---------------------------------------------------------------- koersen ophalen bij Yahoo Finance
 YAHOO = "https://query1.finance.yahoo.com"
+HOOFDBEURZEN = (".AS", ".DE", ".PA", ".MI")  # grote beurzen in euro, op volgorde van voorkeur
 _ophaal_slot = threading.Lock()
 
 
@@ -360,7 +361,7 @@ def _yahoo(pad):
 def _yahoo_koers(code):
     """(koers, valuta, moment, vorige slotkoers) van één Yahoo-code. De vorige slotkoers is None als Yahoo hem niet geeft."""
     try:
-        r = _yahoo(f"/v8/finance/chart/{quote(code, safe='')}?range=5d&interval=1d")["chart"]["result"][0]
+        r = _yahoo(f"/v8/finance/chart/{quote(code, safe='')}?range=1mo&interval=1d")["chart"]["result"][0]
         m = r["meta"]
         koers, valuta = float(m["regularMarketPrice"]), m["currency"]
         moment = datetime.fromtimestamp(m["regularMarketTime"]).isoformat(timespec="minutes")
@@ -406,6 +407,39 @@ def _koers_in_euro(codes, wissel):
     return code, koers / wissel[valuta], moment, vorige and vorige / wissel[valuta]
 
 
+def _betere_beurs(code, koers, moment, vorige, isin):
+    """Yahoo geeft bij een ISIN soms alleen Londen of een beurs waar weinig gebeurt. Dan blijft de koers staan zodra die beurs dicht is.
+    Probeer daarom dezelfde code op de grote eurobeurzen. De koers moet erbij in de buurt liggen, anders is het een ander fonds."""
+    basis, punt, einde = code.rpartition(".")
+    werkdag = date.today() - timedelta(days=1)
+    while werkdag.weekday() > 4:
+        werkdag -= timedelta(days=1)
+    hoofdbeurs = punt + einde in HOOFDBEURZEN
+    if not punt or (hoofdbeurs and moment[:10] >= werkdag.isoformat()):
+        return code, koers, moment, vorige
+    beste = code, koers, moment, vorige
+    for beurs in HOOFDBEURZEN:
+        if basis + beurs == code:
+            continue
+        try:
+            k, valuta, m, v = _yahoo_koers(basis + beurs)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue
+            break  # te druk of storing: houd wat we hebben
+        except (OSError, ValueError):
+            continue
+        if valuta != "EUR" or abs(k / koers - 1) > .1:
+            continue
+        # vanaf een kleine beurs is dezelfde dag al beter, daarna alleen een nieuwere dag
+        nieuwer = m[:10] > beste[2][:10] or (beste[0] == code and not hoofdbeurs and m[:10] == moment[:10])
+        if nieuwer:
+            beste = basis + beurs, k, m, v
+    if beste[0] != code:
+        print(f"Koersen: {isin} komt voortaan van {beste[0]} in plaats van {code}", flush=True)
+    return beste
+
+
 def haal_koersen():
     """Haal van elke positie de nieuwste koers op. Lukt er één niet, dan blijft de oude koers staan."""
     with _ophaal_slot:
@@ -430,6 +464,8 @@ def haal_koersen():
                     if not gevonden:
                         raise ValueError("niet gevonden bij Yahoo, vul zelf een Yahoo-code in") from None
                     code, *koers = _koers_in_euro(gevonden, wissel)
+                if not eigen:
+                    code, *koers = _betere_beurs(code, *koers, isin)
                 nieuw[isin] = koers
                 if not eigen:
                     codes[isin] = code
@@ -444,7 +480,10 @@ def haal_koersen():
                 # nieuwer wint; een koers die je dezelfde dag zelf invulde blijft staan
                 db.execute("""INSERT INTO koersen (isin, koers, datum, bron, moment, vorige) VALUES (?,?,?,'auto',?,?)
                               ON CONFLICT(isin) DO UPDATE SET koers = excluded.koers, datum = excluded.datum, bron = 'auto',
-                                                              moment = excluded.moment, vorige = excluded.vorige
+                                                              moment = excluded.moment,
+                              -- geeft Yahoo geen vorige slotkoers, neem dan onze eigen laatste koers van een eerdere dag
+                              vorige = COALESCE(excluded.vorige, CASE WHEN koersen.datum = excluded.datum THEN koersen.vorige
+                                  WHEN koersen.datum >= date(excluded.datum, '-7 days') THEN koersen.koers END)
                               WHERE excluded.datum > koersen.datum OR (excluded.datum = koersen.datum AND koersen.bron != 'handmatig')""",
                            (isin, koers, moment[:10], moment, vorige))
             _bewaar(db, "yahoo_codes", {**{i: c for i, c in bekend.items() if i in fouten}, **codes})
@@ -455,7 +494,7 @@ def haal_koersen():
 
 
 def koers_lus():
-    """Elk uur op werkdagen tussen 9 en 23 uur; daarbuiten alleen als er 12 uur niet is opgehaald (bijvoorbeeld na een stroomstoring)."""
+    """Elk half uur op werkdagen tussen 9 en 23 uur; daarbuiten alleen als er 12 uur niet is opgehaald (bijvoorbeeld na een stroomstoring)."""
     while True:
         try:
             with _database() as db:
@@ -463,7 +502,7 @@ def koers_lus():
                 moment = _lees(db, "ophalen", {}).get("moment")
             nu = datetime.now()
             uren = (nu - datetime.fromisoformat(moment)).total_seconds() / 3600 if moment else 999
-            if aan and (uren >= 12 or (uren >= .95 and nu.weekday() < 5 and 9 <= nu.hour < 23)):
+            if aan and (uren >= 12 or (uren >= .45 and nu.weekday() < 5 and 9 <= nu.hour < 23)):
                 r = haal_koersen()
                 if r["fouten"]:
                     print(f"Koersen: {r['aantal']} opgehaald, {len(r['fouten'])} niet gelukt ({', '.join(sorted(set(r['fouten'].values())))})", flush=True)
@@ -676,15 +715,17 @@ def tegel():
     o = overzicht()
     if o["leeg"]:
         return {"leeg": True, "demo": o["demo"]}
-    # koers = verandering van alle posities samen op de laatste handelsdag, tegenover de slotkoers van de dag ervoor
+    # koers = verandering van alle posities samen op hun laatste handelsdag, tegenover de slotkoers van de dag ervoor.
+    # Beurzen zijn niet altijd op dezelfde dagen open: een fonds met een oudere koers telt mee, met zijn datum erbij.
     pos = o["posities"]
     peildatum = max((p["koers_datum"] for p in pos), default=o["peildatum"])
-    mee = [p for p in pos if p["vorige_koers"] and p["koers_datum"] == peildatum]
+    mee = [p for p in pos if p["vorige_koers"]]
     vorige = sum(p["aantal"] * p["vorige_koers"] for p in mee)
     return {**{k: o[k] for k in ("leeg", "demo", "rendement_pct", "jaarrendement")},
             "koers_pct": (sum(p["waarde"] for p in mee) / vorige - 1) * 100 if vorige else None,
-            # per fonds, hoogste eerst; None = (nog) geen koers van deze handelsdag
-            "fondsen": sorted(({"naam": p["product"], "pct": (p["koers"] / p["vorige_koers"] - 1) * 100 if p in mee else None} for p in pos),
+            # per fonds, hoogste eerst; None = nog geen vorige koers bekend
+            "fondsen": sorted(({"naam": p["product"], "pct": (p["koers"] / p["vorige_koers"] - 1) * 100 if p in mee else None,
+                                "datum": p["koers_datum"] if p["koers_datum"] < peildatum else None} for p in pos),
                               key=lambda f: (f["pct"] is None, -(f["pct"] or 0))),
             "koers_deels": 0 < len(mee) < len(pos),
             "peildatum": peildatum, "peilmoment": max((p["koers_moment"] for p in mee), default=None)}

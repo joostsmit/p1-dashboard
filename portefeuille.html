@@ -244,7 +244,7 @@ function tekenInstellingen() {
     <table style="width:auto">${p.posities.map(x => `<tr><td style="white-space:normal">${veilig(x.product)}</td><td><input class="cat" data-isin="${veilig(x.isin)}" value="${veilig(x.categorie)}" aria-label="Categorie van ${veilig(x.product)}"></td></tr>`).join("")}</table>
     <h4>2. Doel per categorie</h4><div class="sub">Samen maximaal 100%. Een categorie die je nog niet hebt, mag er ook bij. Vink "maximum" aan als je er niet méér van wilt.</div>
     <table style="width:auto" id="doelen">${namen.map(n => doelRij(n, i.doelen[n])).join("")}</table><button type="button" id="erbij">+ Categorie</button>
-    <h4>3. Koersen</h4><label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="i-auto"${i.auto_koersen ? " checked" : ""}> Automatisch ophalen bij Yahoo Finance (elk uur op werkdagen)</label>
+    <h4>3. Koersen</h4><label class="sub" style="display:block;margin-top:6px"><input type="checkbox" id="i-auto"${i.auto_koersen ? " checked" : ""}> Automatisch ophalen bij Yahoo Finance (elk half uur op werkdagen)</label>
     <div class="sub">Wordt een fonds niet gevonden? Zoek het op finance.yahoo.com en vul hier de code in, bijvoorbeeld ABCD.AS (Amsterdam) of ABCD.DE (Xetra).</div>
     <table style="width:auto">${p.posities.map(x => `<tr><td style="white-space:normal">${veilig(x.product)}</td><td><input class="code" data-isin="${veilig(x.isin)}" value="${veilig(i.codes[x.isin] || "")}" placeholder="${veilig(x.code || "automatisch")}" aria-label="Yahoo-code van ${veilig(x.product)}"></td></tr>`).join("")}</table>
     <h4>4. Prognose</h4><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">

@@ -118,7 +118,7 @@ Bijwerken doe je met CSV-exports van Degiro, onderaan de pagina (sleep ze er sam
 | Rekeningoverzicht | stortingen en vrij saldo |
 | Portefeuille | koersen, alleen nodig als het automatisch ophalen niet lukt |
 
-**Koersen** komen automatisch van Yahoo Finance: gratis, zonder account, elk uur op werkdagen. Alleen de codes van je fondsen gaan daarheen, geen aantallen of bedragen.
+**Koersen** komen automatisch van Yahoo Finance: gratis, zonder account, elk half uur op werkdagen. Alleen de codes van je fondsen gaan daarheen, geen aantallen of bedragen.
 Het is geen officiële dienst, dus het kan een keer stoppen; dan blijft de laatste koers staan (met datum) en kun je hem zelf invullen of de Portefeuille-export uploaden.
 Wordt een fonds niet gevonden, vul dan bij **Doelen en instellingen** de Yahoo-code in.
 

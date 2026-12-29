@@ -96,7 +96,8 @@ a.tegel:hover { border-color: var(--text2); transform: translateY(-1px); }
 .mini b { display: block; font-size: 16px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fondsen { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; margin-top: 10px; font-size: 13px; color: var(--text2); }
 .fondsen span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fondsen b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.fondsen div { text-align: right; white-space: nowrap; }
+.fondsen b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .status-groot { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; margin-top: 10px; }
 .status-groot .rond { width: 14px; height: 14px; }
 @media (max-width: 640px) {

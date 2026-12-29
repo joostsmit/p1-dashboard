@@ -189,7 +189,7 @@ async function laadPortefeuille() {
     html: `<div class="tegel-sub" style="margin-top:10px" title="Verandering van je hele portefeuille ten opzichte van de vorige slotkoers">Koers${p.demo ? " (demo)" : ""}</div>
       <div class="tegel-groot ${kleur(p.koers_pct)}" style="margin-top:0">${pct(p.koers_pct)}</div>
       <div class="tegel-sub">Peildatum ${peil}${p.koers_deels ? " · niet alle fondsen meegeteld" : ""}</div>
-      <div class="fondsen">${p.fondsen.map(f => `<span>${veilig(f.naam)}</span><b class="${kleur(f.pct)}">${pct(f.pct)}</b>`).join("")}</div>
+      <div class="fondsen">${p.fondsen.map(f => `<span>${veilig(f.naam)}</span><div>${f.datum ? new Date(f.datum + "T12:00").toLocaleDateString("nl-NL", {day: "numeric", month: "short"}) + " " : ""}<b class="${kleur(f.pct)}">${pct(f.pct)}</b></div>`).join("")}</div>
       ${mini([["Totaal rendement", pct(p.rendement_pct)], ["Gemiddeld per jaar", pct(p.jaarrendement)]])}`,
   };
 }
